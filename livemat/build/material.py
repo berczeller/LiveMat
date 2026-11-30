@@ -306,7 +306,9 @@ def load_image(path, slot, *, udim=False):
     if udim:
         folder, name = os.path.split(path)
         path = os.path.join(folder, _TILE.sub("<UDIM>", name, count=1))
-    alpha_mode = "CHANNEL_PACKED" if slot.alpha_is_data else "STRAIGHT"
+    # Straight only for transparency: with it, Blender darkens the color wherever alpha is low, even when
+    # nothing reads the alpha, like a Rust _bc whose alpha is a tint mask.
+    alpha_mode = "STRAIGHT" if slot.semantic("A") == "alpha" else "CHANNEL_PACKED"
     wanted = _normalized(path)
     for image in bpy.data.images:
         if (

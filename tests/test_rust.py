@@ -50,6 +50,13 @@ class RustScanTest(unittest.TestCase):
         roughness = bsdf.inputs["Roughness"].links[0].from_node
         self.assertEqual(roughness.label, "Gloss to Roughness")
 
+    def test_unused_bc_alpha_leaves_the_color_alone(self):
+        make_texture_set(self.folder, "wall", {"_bc": (180, 170, 160, 0)})  # alpha is a tint mask in Rust, not transparency
+        preset = self.presets["rust_standard"]
+        texture_set = scanner.scan_folder(self.folder, preset).sets[0]
+        builder.build_material(bpy.data.materials.new("wall"), texture_set, preset)
+        self.assertEqual(bpy.data.images["wall_bc.png"].alpha_mode, "CHANNEL_PACKED")
+
     def test_sg_set_uses_the_converter(self):
         make_texture_set(self.folder, "skin", {"_bc": (90, 60, 40), "_sg": (20, 20, 20, 160), "_nrm": (128, 128, 255)})
         preset = self.presets["rust_standard_specular"]
