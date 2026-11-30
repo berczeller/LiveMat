@@ -134,6 +134,7 @@ CHANNEL_COLORS = {
     "g": (0x3F, 0xAE, 0x6A),
     "b": (0x3D, 0x7F, 0xE0),
     "a": (0x80, 0x80, 0x88),
+    "base": (0x55, 0x5B, 0x66),  # the layer under R, G and B
 }
 
 
@@ -146,6 +147,8 @@ def _arc(cx, cy, r, start, end, steps=20):
 
 
 LETTERS = {
+    # Base: a bar along the bottom, the layer everything else sits on.
+    "base": polyline([(9.5, 21.5), (22.5, 21.5)], 3.4),
     "r": union(
         polyline([(11, 24), (11, 8), (17.5, 8)] + _arc(17.5, 12.25, 4.25, 90, -90)[1:] + [(11, 16.5)], 3.0),
         polyline([(16, 16.5), (21.5, 24)], 3.0),

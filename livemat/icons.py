@@ -19,6 +19,7 @@ NAMES = (
     "channel_g",
     "channel_b",
     "channel_a",
+    "channel_base",
     "build",
     "blend",
     "templates",

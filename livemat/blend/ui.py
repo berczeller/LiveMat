@@ -174,14 +174,19 @@ def _draw_materials(layout, material, section, end_section):
         end_section(body)
         return
     setup = material.livemat_blend_material
+    from .. import thumbs
+
+    # Like the Texture Sets list: the Base/R/G/B chip, then the material with its base color thumbnail.
     col = body.column(align=True)
-    row = col.row(align=True)
-    row.label(text="", icon="SNAP_FACE")
-    row.prop(setup, "base", text="")
-    for channel in LAYER_CHANNELS:
+    for key, chip in (("base", "channel_base"), ("layer_r", "channel_r"), ("layer_g", "channel_g"), ("layer_b", "channel_b")):
         row = col.row(align=True)
-        _chip(row, channel)
-        row.prop(setup, f"layer_{channel.lower()}", text="")
+        row.label(text="", icon_value=icons.get(chip))
+        source = getattr(setup, key)
+        thumb = thumbs.material_icon(source) if source is not None else 0
+        if thumb:
+            row.prop(setup, key, text="", icon_value=thumb)
+        else:
+            row.prop(setup, key, text="")
     gap(body)
     label = ("Rust 4-Way" if setup.height_curve == "RUST" else "Height") if setup.use_height else "Linear"
     labeled(body, "Blend").popover("LIVEMAT_PT_blend_height", text=label, icon="MOD_DISPLACE")

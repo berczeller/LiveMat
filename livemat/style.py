@@ -31,7 +31,10 @@ SECTION_ICONS = {
 def section(layout, title, icon, key=None, closed=False):
     """A collapsible section. Returns the column to draw into, or None while it's closed."""
     header, body = layout.panel(f"livemat_{key or title.lower().replace(' ', '_')}", default_closed=closed)
-    header.label(text=title, icon=SECTION_ICONS.get(icon, icon))
+    if isinstance(icon, int):
+        header.label(text=title, icon_value=icon)  # a thumbnail
+    else:
+        header.label(text=title, icon=SECTION_ICONS.get(icon, icon))
     if body is None:
         return None
     return body.column()

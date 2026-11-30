@@ -38,6 +38,29 @@ def file_icon(path):
     return preview.icon_id
 
 
+def material_icon(material):
+    """icon_value of a LiveMat material's base color texture (its first texture otherwise), or 0.
+
+    The same thumbnail its texture set shows in the Texture Sets list.
+    """
+    if material is None or material.node_tree is None:
+        return 0
+    from . import registry
+    from .build import material as builder
+
+    nodes = builder.livemat_texture_nodes(material)
+    preset = registry.get(material.get("livemat_preset", ""))
+    slot = (preset.slot_for("base_color") or preset.slot_for("diffuse")) if preset is not None else None
+    ordered = ([nodes[slot.id]] if slot is not None and slot.id in nodes else []) + list(nodes.values())
+    for node in ordered:
+        image = getattr(node, "image", None)
+        if image is not None and image.filepath:
+            icon = file_icon(bpy.path.abspath(image.filepath, library=image.library))
+            if icon:
+                return icon
+    return 0
+
+
 def forget(paths):
     """Read thumbnails again for files that changed on disk."""
     if _previews is None:

@@ -177,57 +177,58 @@ def draw_set(layout, props, index):
 BLEND_SOURCES = (("base", "Base", "Base"), ("layer_r", "R", "Red"), ("layer_g", "G", "Green"), ("layer_b", "B", "Blue"))
 
 
-def draw_blend_sources(layout, material):
+def draw_blend_sources(layout, material, key="inspector"):
     """A Blend material has no textures of its own: pick one of its sources and inspect that."""
     wm = bpy.context.window_manager
     setup = material.livemat_blend_material
-    layout.label(text=material.name, icon="NODE_MATERIAL")
-    row = layout.row(align=True)
-    for key, label, _name in BLEND_SOURCES:
+    body = section(layout, material.name, "NODE_MATERIAL", key=key)
+    if body is None:
+        return
+    row = body.row(align=True)
+    for source_key, label, _name in BLEND_SOURCES:
         cell = row.row(align=True)
-        cell.enabled = getattr(setup, key) is not None
+        cell.enabled = getattr(setup, source_key) is not None
         # prop_enum can't take custom icons: a button that sets the choice can.
-        icon = icons.get(f"channel_{label.lower()}") if key != "base" else 0
-        picked = wm.livemat_blend_source == key
-        if icon:
-            op = cell.operator("wm.context_set_enum", text=label, icon_value=icon, depress=picked)
-        else:
-            op = cell.operator("wm.context_set_enum", text=label, icon="SNAP_FACE", depress=picked)
-        op.data_path, op.value = "window_manager.livemat_blend_source", key
+        chip = icons.get("channel_base" if source_key == "base" else f"channel_{label.lower()}")
+        picked = wm.livemat_blend_source == source_key
+        op = cell.operator("wm.context_set_enum", text=label, icon_value=chip, depress=picked)
+        op.data_path, op.value = "window_manager.livemat_blend_source", source_key
     source = getattr(setup, wm.livemat_blend_source)
     if source is None:
         name = next(n for k, _l, n in BLEND_SOURCES if k == wm.livemat_blend_source)
-        layout.label(text=f"No {name} material, pick one in the Blend tab", icon="INFO")
+        body.label(text=f"No {name} material, pick one in the Blend tab", icon="INFO")
         return
-    gap(layout)
-    draw_material(layout, source)  # edits reach the Blend material by themselves (blend/live.py)
+    # Edits reach the Blend material by themselves (blend/live.py).
+    draw_material(body, source, key=f"{key}_source")
 
 
-def draw_material(layout, material):
-    """The material inspector: preset, one dropdown per slot, then normal settings."""
+def draw_material(layout, material, key="inspector"):
+    """The material inspector: a dropdown named after the material, with its preset, slots and normals."""
     if material is None:
         layout.label(text="No active material", icon="INFO")
         return
     if material.get("livemat_is_blend"):
-        draw_blend_sources(layout, material)
+        draw_blend_sources(layout, material, key)
         return
     preset = registry.get(material.get("livemat_preset", ""))
     if preset is None:
         layout.label(text=f"{material.name} isn't built by LiveMat", icon="INFO")
         return
 
-    row = layout.row(align=True)
-    row.label(text=material.name, icon="MATERIAL")
-    sub = row.row(align=True)
-    sub.context_pointer_set("material", material)
-    sub.menu("LIVEMAT_MT_switch_preset", text=preset.name, icon="PRESET")
+    # The material's name is a section header like the others, so its icon lines up with theirs.
+    layout = section(layout, material.name, thumbs.material_icon(material) or "MATERIAL", key=key)
+    if layout is None:
+        return
+    row = labeled(layout, "Preset")
+    row.context_pointer_set("material", material)
+    row.menu("LIVEMAT_MT_switch_preset", text=preset.name, icon="PRESET")
 
     state = getattr(material, "livemat", None)
     items = {item.slot: item for item in state.slots} if state else {}
     nodes = builder.livemat_texture_nodes(material)
     group_node = builder.livemat_group_node(material)
 
-    body = section(layout, "Textures", "textures")
+    body = subsection(layout, "Textures", f"{key}_textures", "IMAGE_DATA")
     if body is not None:
         if not items:
             problem(body, "The texture picker needs a refresh").operator("livemat.refresh", text="Refresh")
@@ -235,14 +236,14 @@ def draw_material(layout, material):
             node = nodes.get(slot.id)
             image = node.image if node is not None else None
             # One dropdown per slot, named after it and its file; empty slots start closed.
-            header, card = body.panel(f"livemat_slot_{slot.id}", default_closed=image is None)
+            header, card = body.panel(f"livemat_{key}_slot_{slot.id}", default_closed=image is None)
             shown = bpy.path.basename(image.filepath) if image is not None and image.filepath else None
             header.label(text=f"{slot.label}  ·  {shown}" if shown else slot.label)
             if card is not None:
                 draw_slot(card.column(), material, slot, node, items.get(slot.id), group_node)
 
     if state is not None:
-        body = section(layout, "Normals", "normals", closed=True)
+        body = subsection(layout, "Normals", f"{key}_normals", "NORMALS_FACE", closed=True)
         if body is not None:
             split(body).prop(state, "tangents", text="Baked For")
 
