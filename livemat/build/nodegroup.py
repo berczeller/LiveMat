@@ -14,12 +14,13 @@ import bpy
 from ..core.presets import SEMANTIC_DEFAULTS
 
 # Bump this when the generated node layout changes, so existing groups rebuild.
-BUILDER_VERSION = 5
+BUILDER_VERSION = 6
 
 GROUP_PREFIX = "LiveMat "
 SHADER_OUTPUT = "BSDF"
 
 BASE_TINT = "Base Color Tint"
+TINT_MASK = "Tint Mask"  # where the tint applies; the builder links the base color's alpha here for Rust's tint mask
 AO_STRENGTH = "AO Strength"
 METALLIC_STRENGTH = "Metallic Strength"
 SMOOTHNESS_STRENGTH = "Smoothness Strength"
@@ -243,6 +244,7 @@ def _build(group, preset):
     semantics = preset.semantics
     if semantics & set(TINT_SEMANTICS):
         _new_input(iface, BASE_TINT, "NodeSocketColor", (1.0, 1.0, 1.0, 1.0))
+        _new_input(iface, TINT_MASK, "NodeSocketFloat", 1.0, 0.0, 1.0)
     for name, default, low, high, needs in PARAMETERS:
         if needs in semantics:
             _new_input(iface, name, "NodeSocketFloat", default, low, high)
@@ -272,7 +274,7 @@ def _build(group, preset):
         if semantic in values:
             tint = graph.new("ShaderNodeMix", 1, data_type="RGBA", blend_type="MULTIPLY")
             tint.label = "Tint"
-            _socket(tint.inputs, "Factor_Float").default_value = 1.0
+            links.new(group_in.outputs[TINT_MASK], _socket(tint.inputs, "Factor_Float"))
             links.new(values[semantic], _socket(tint.inputs, "A_Color"))
             links.new(group_in.outputs[BASE_TINT], _socket(tint.inputs, "B_Color"))
             values[semantic] = _socket(tint.outputs, "Result_Color")

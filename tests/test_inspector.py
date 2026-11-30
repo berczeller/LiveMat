@@ -56,6 +56,19 @@ class DetailSlotTest(OperatorTestBase):
         self.assertIsNone(builder.detail_mapping(material))
 
 
+class TintMaskTest(OperatorTestBase):
+    def test_tint_mask_reads_the_base_color_alpha(self):
+        make_texture_set(self.folder, "wall", {"_bc": (180, 170, 160, 0)})
+        preset = presets.load_builtin_presets()["rust_standard"]
+        material = bpy.data.materials.new("wall")
+        builder.build_material(material, scanner.scan_folder(self.folder, preset).sets[0], preset)
+        self.assertFalse(group_inputs(material)[nodegroup.TINT_MASK].is_linked)  # off: tint everywhere
+
+        material.livemat.tint_mask = True
+        link = group_inputs(material)[nodegroup.TINT_MASK].links[0]
+        self.assertEqual((link.from_node.get("livemat_slot"), link.from_socket.name), ("bc", "Alpha"))
+
+
 class SurfaceInputsTest(OperatorTestBase):
     def setUp(self):
         super().setUp()

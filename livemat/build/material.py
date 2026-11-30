@@ -101,6 +101,7 @@ def build_material(material, texture_set, preset, *, rebuild=False, folder=None)
             socket.default_value = value
 
     y = top
+    loaded = {}  # slot id -> image node
     for slot in preset.slots:
         tex = kept.pop(slot.id, None)
         path = texture_set.files.get(slot.id)
@@ -126,7 +127,9 @@ def build_material(material, texture_set, preset, *, rebuild=False, folder=None)
         if slot.uses_alpha:
             links.new(alpha, group_node.inputs[nodegroup.alpha_socket_name(slot)])
         report.loaded[slot.id] = image.name
+        loaded[slot.id] = tex
 
+    _link_tint_mask(material, preset, group_node, loaded)
     _detail_uvs(tree, helpers, builder_nodes(tree).get(DETAIL_SLOT_ID))
     links.new(group_node.outputs[nodegroup.SHADER_OUTPUT], output.inputs["Surface"])
     unity = getattr(getattr(material, "livemat", None), "tangents", "BLENDER") in tangents.PER_VERTEX
@@ -153,6 +156,17 @@ def build_material(material, texture_set, preset, *, rebuild=False, folder=None)
         del material[_RENDER_METHOD]
     _sync_state(material, preset)
     return report
+
+
+def _link_tint_mask(material, preset, group_node, loaded):
+    """With Tint Mask on, tint only where the base color's alpha is white, like Rust's Albedo Tint Mask."""
+    socket = group_node.inputs.get(nodegroup.TINT_MASK)
+    if socket is None or not getattr(getattr(material, "livemat", None), "tint_mask", False):
+        return
+    slot = next((preset.slot_for(s) for s in nodegroup.TINT_SEMANTICS if preset.slot_for(s)), None)
+    tex = loaded.get(slot.id) if slot is not None else None
+    if tex is not None:
+        material.node_tree.links.new(tex.outputs["Alpha"], socket)
 
 
 def builder_nodes(tree):

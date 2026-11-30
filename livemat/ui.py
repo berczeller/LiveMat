@@ -275,6 +275,9 @@ def draw_slot(layout, material, slot, node, item, group_node):
                 tint = row.column(align=True)
                 tint.label(text=label)
                 tint.prop(socket, "default_value", text="")
+                state = getattr(material, "livemat", None)
+                if state is not None:
+                    tint.prop(state, "tint_mask")
             else:
                 col.prop(socket, "default_value", text=label, slider=True)
     if slot.id == "detail_normal" and image is not None:

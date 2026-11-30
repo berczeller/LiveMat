@@ -59,6 +59,12 @@ class LiveMatSlotState(bpy.types.PropertyGroup):
 
 class LiveMatMaterial(bpy.types.PropertyGroup):
     slots: CollectionProperty(type=LiveMatSlotState)
+    tint_mask: BoolProperty(
+        name="Tint Mask",
+        default=False,
+        description="Tint only where the base color's alpha is white, like Rust's Albedo Tint Mask. Off: tint everywhere",
+        update=actions.channels_changed,
+    )
     tangents: EnumProperty(
         name="Tangent Space",
         # Numbers 0 and 1 are what files saved by 0.1.x store, so they keep their meaning.

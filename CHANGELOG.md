@@ -7,6 +7,7 @@ All notable changes to this project are documented here. The format follows Keep
 ### Added
 - Rust 4-Way height curve for Blend materials, matching Rust's Standard Blend 4-Way shader: `saturate(pow(mask × height × (1 + Factor), Falloff))`, with Rust's Factor and Falloff ranges per layer. A fully painted layer still only shows where its height map is bright enough.
 - Height Is sRGB option for the Rust 4-Way curve, which decodes height maps from sRGB first as Unity does for masks imported with sRGB on.
+- Tint Mask option under each material's Tint, like Rust's Albedo Tint Mask: the tint only applies where the base color's alpha is white.
 
 ### Fixed
 - Textures whose alpha isn't transparency, such as a Rust `_bc` with a tint mask in its alpha, no longer go dark where the alpha is low. Only alpha meant as transparency loads as Straight now.
