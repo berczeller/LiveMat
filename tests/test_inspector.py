@@ -68,6 +68,9 @@ class TintMaskTest(OperatorTestBase):
         link = group_inputs(material)[nodegroup.TINT_MASK].links[0]
         self.assertEqual((link.from_node.get("livemat_slot"), link.from_socket.name), ("bc", "Alpha"))
 
+        material.livemat.tint_mask = False
+        self.assertFalse(group_inputs(material)[nodegroup.TINT_MASK].is_linked)
+
 
 class SurfaceInputsTest(OperatorTestBase):
     def setUp(self):
