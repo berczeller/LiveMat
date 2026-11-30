@@ -3,6 +3,7 @@
 
 import json
 import os
+from collections import Counter
 
 import bpy
 from bpy.props import EnumProperty, IntProperty, StringProperty
@@ -110,6 +111,7 @@ def scan(props):
             else:
                 item.material = by_key.get(texture_set.key)
 
+    bind_built_materials(props)
     props.ignored = sum(len(result.ignored) for result in results)
     props.unmatched = sum(len(result.unmatched) for result in results)
     props.scanned_folder = jobs[0][0]
@@ -134,6 +136,48 @@ def materials_by_key():
     for material in ordered:
         found.setdefault(naming.asset_key(material.name), material)
     return found
+
+
+def _norm(path):
+    return os.path.normcase(os.path.normpath(path))
+
+
+def _copy_set(props, item):
+    """Another row for the same texture set, so a second material built from it can be listed."""
+    new = props.sets.add()
+    new.name, new.key, new.folder, new.preset = item.name, item.key, item.folder, item.preset
+    new.duplicates = item.duplicates
+    for entry in item.files:
+        copy = new.files.add()
+        copy.slot, copy.path, copy.udim = entry.slot, entry.path, entry.udim
+    return new
+
+
+def bind_built_materials(props):
+    """Link LiveMat materials no row shows to the set whose texture files they use.
+
+    Scripts may build materials under any name or key, and several from one set
+    (with different tints, say). The files are the reliable link: each material
+    goes to the set it shares the most files with, on a row of its own when that
+    set already shows another material.
+    """
+    by_path = {}
+    for index, item in enumerate(props.sets):
+        for entry in item.files:
+            by_path.setdefault(_norm(entry.path), []).append(index)
+    listed = {item.material for item in props.sets if item.material is not None}
+    for material in livemat_materials():
+        if material in listed:
+            continue
+        files = [_norm(path) for path in builder.texture_set_from_material(material).files.values()]
+        counts = Counter(index for path in files for index in by_path.get(path, ()))
+        if not counts:
+            continue
+        item = props.sets[counts.most_common(1)[0][0]]
+        if item.material is not None:
+            item = _copy_set(props, item)
+        item.material = material
+        listed.add(material)
 
 
 # LiveMat materials already in the file
@@ -205,8 +249,11 @@ def rescan_for(props, index):
         return None
     old = props.sets[index]
     wanted = (old.key, os.path.normcase(old.folder), old.preset)
+    material = old.material
     scan(props)
-    return next((item for item in props.sets if (item.key, os.path.normcase(item.folder), item.preset) == wanted), None)
+    same = [item for item in props.sets if (item.key, os.path.normcase(item.folder), item.preset) == wanted]
+    # Several rows can share a set (one per material built from it): keep the one picked.
+    return next((item for item in same if item.material == material), same[0] if same else None)
 
 
 def build_item(props, item, *, create):
@@ -567,7 +614,7 @@ class LIVEMAT_OT_list_scene_materials(bpy.types.Operator):
         left = len(unlisted_materials(props))
         message = f"Listed {plural(listed, 'material')}"
         if left:
-            message += f". {plural(left, 'material')} still missing: their folders or texture files moved"
+            message += f". No texture set in their folders uses the textures of {plural(left, 'other material')}"
         self.report({"WARNING"} if left else {"INFO"}, message)
         return {"FINISHED"}
 

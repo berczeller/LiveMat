@@ -6,7 +6,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Added
 - More than one source in Build: the **+** next to the folder adds another folder with its own preset, and Scan Folder lists the sets of all of them.
-- LiveMat materials the Texture Sets list doesn't show, like ones built by a script, are listed when a file opens with an empty list, or with **List Them**. Built materials match their set by the key they were built from, even when renamed.
+- LiveMat materials the Texture Sets list doesn't show, like ones built by a script, are listed when a file opens with an empty list, or with **List Them**. They match the set whose texture files they use, whatever their name, and materials built from the same set get a row each.
 
 ### Changed
 - Polygon Fill, the layer stack (add, remove, move, bake, paint) and the related options work in Edit Mode. Polygon Fill no longer runs in Object Mode.

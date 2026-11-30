@@ -149,6 +149,31 @@ class SceneMaterialsTest(OperatorTestBase):
         self.assertEqual(self.sets()["Crate"].material, material)  # matched by the key it was built from
         self.assertEqual(operators.unlisted_materials(self.props), [])
 
+    def test_matched_by_texture_files_one_row_each(self):
+        """Like a script that builds several tinted materials from one set and keys them by their own names."""
+        from livemat import operators, registry
+        from livemat.core import scanner
+
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        make_texture_set(self.folder, "Barrel", METAL_ROUGH)
+        preset = registry.get("default_metal_rough")
+        crate = next(s for s in scanner.scan_folder(self.folder, preset).sets if s.name == "Crate")
+        built = []
+        for name in ("wall (Base)", "wall (R)"):
+            crate.key = name.lower().replace(" ", "_")  # not the set's key, as such scripts store it
+            material = bpy.data.materials.new(name)
+            builder.build_material(material, crate, preset, folder=self.folder)
+            built.append(material)
+        self.assertEqual(bpy.ops.livemat.list_scene_materials(), {"FINISHED"})
+        rows = [item for item in self.props.sets if item.name == "Crate"]
+        self.assertEqual(sorted(item.material.name for item in rows), sorted(m.name for m in built))
+        self.assertEqual(operators.unlisted_materials(self.props), [])
+        self.assertIsNone(self.sets()["Barrel"].material)
+        # Building one row builds its own material, not the other one sharing the set.
+        index = next(i for i, item in enumerate(self.props.sets) if item.material == built[1])
+        self.assertEqual(bpy.ops.livemat.build(index=index), {"FINISHED"})
+        self.assertEqual(len([item for item in self.props.sets if item.name == "Crate"]), 2)
+
     def test_adds_a_source_next_to_the_main_one(self):
         from livemat import operators
 
