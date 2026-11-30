@@ -4,6 +4,16 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-11-30
+
+### Added
+- A **Brush** section in both Blend modes to paint and erase like Painter, with size, opacity, hardness and a Round, Square or Image tip. Any grayscale image works as an alpha. It drives Blender's own Vertex Paint and Texture Paint brushes, so pressure and the paint tools still work, and Ctrl swaps paint and erase mid-stroke.
+- **Paint with Brush** for Vertex Blend paints the active Paint layer, or adds one.
+
+### Changed
+- Blend materials update by themselves as their source materials change, from the inspector, the node editor, a script or undo. The Update Blend Material button and the Blend tab's refresh button are gone.
+- Every section of the Build and Blend tabs folds into a dropdown that remembers whether it's open. Build options, added sources, the picked texture set and each texture slot have dropdowns of their own; empty slots, Normals, Selections and Export start closed.
+
 ## [0.5.0] - 2026-11-30
 
 ### Added

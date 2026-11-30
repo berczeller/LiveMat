@@ -1,6 +1,6 @@
 # LiveMat
 
-![Blender](https://img.shields.io/badge/Blender-5.2%2B-7fd3ff?style=flat-square) ![Type](https://img.shields.io/badge/Blender-extension-ff8fa3?style=flat-square) ![Python](https://img.shields.io/badge/Python-3.13-c4a7ff?style=flat-square) ![Version](https://img.shields.io/badge/version-0.5.0-ffc36b?style=flat-square) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6fd6a0?style=flat-square)
+![Blender](https://img.shields.io/badge/Blender-5.2%2B-7fd3ff?style=flat-square) ![Type](https://img.shields.io/badge/Blender-extension-ff8fa3?style=flat-square) ![Python](https://img.shields.io/badge/Python-3.13-c4a7ff?style=flat-square) ![Version](https://img.shields.io/badge/version-0.6.0-ffc36b?style=flat-square) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6fd6a0?style=flat-square)
 
 ---
 
@@ -26,9 +26,10 @@ Texture sets from Substance 3D Painter, Designer and game pipelines never come i
 ### Blend
 
 - Blend materials mix a Base and one LiveMat material each for R, G and B by an RGBA mask, like Rust's Vertex Blend and Packed Mask Blend shaders, with A as ambient occlusion.
+- Blend materials follow their source materials as you edit them, with no update button. The inspector shows a Blend material's Base, R, G and B sources to edit right there.
 - Optional height blend with a Factor and Falloff per layer.
 - **Vertex Blend** keeps the mask in vertex colors, with a stack of Fill, Paint and Generator layers per channel, each with opacity and blend modes.
-- Paint layers use Blender's own vertex paint brushes: press **Paint**, white applies the layer's value and black removes it, and the material preview follows each stroke.
+- A **Brush** like Painter's paints and erases both modes with Blender's own brushes: size, opacity, hardness and a Round, Square or Image tip (load any grayscale alpha). The material preview follows each stroke.
 - Generators bake Ambient Occlusion, Thickness and Curvature with Cycles, or Edge Wear from face angles.
 - Everything works in Edit Mode: a **Polygon Fill** tool like Painter's, the layer stack, and tools to set, erase, randomize, select by edge angle and save selections. Polygon Fill leaves Alt navigation and every shortcut to your keymap.
 - **Mask Blend** uses one packed RGBA texture and an optional macro normal on a chosen UV map, painted with Blender's brushes or baked from the vertex mask.
@@ -57,10 +58,10 @@ Every preset also takes a detail normal (`_detail_normal`, `_detail_nrm`, `_deta
 
 ## Install
 
-1. Download `LiveMat-0.5.0.zip` from the [latest release](https://github.com/berczeller/LiveMat/releases/latest).
+1. Download `LiveMat-0.6.0.zip` from the [latest release](https://github.com/berczeller/LiveMat/releases/latest).
 2. In Blender, open **Edit > Preferences > Get Extensions**, then **Install from Disk** in the top-right menu, and pick the zip.
 
-GitHub's automatic "Source code" archives are not installable add-ons. Use the `LiveMat-0.5.0.zip` asset.
+GitHub's automatic "Source code" archives are not installable add-ons. Use the `LiveMat-0.6.0.zip` asset.
 
 ## Usage
 
