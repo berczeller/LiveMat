@@ -12,7 +12,7 @@ from . import icons, registry, templates, thumbs, watch
 from .blend import ui as blend_ui
 from .build import material as builder
 from .build import nodegroup, tangents
-from .operators import plural, source_signature, unlisted_materials
+from .operators import foreign_textures, plural, source_signature, unlisted_materials
 
 SEMANTIC_NAMES = {
     "base_color": "Base Color",
@@ -189,6 +189,11 @@ def draw_set(layout, props, index):
         name = registry.get(item.preset).name if registry.get(item.preset) else item.preset
         source.label(text=f"{os.path.basename(item.folder) or item.folder}, {name}", icon="FILE_FOLDER")
     col.prop(item, "material", text="")
+    foreign = foreign_textures(item)
+    if foreign:
+        warning = col.row()
+        warning.alert = True
+        warning.label(text=f"Uses {plural(foreign, 'texture')} from other sets. Build replaces them", icon="ERROR")
     built_with = registry.get(item.material.get("livemat_preset", "")) if item.material else None
     if built_with is not None:
         # Its textures show in the Material panel; repeating them here is noise.

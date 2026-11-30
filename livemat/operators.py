@@ -177,7 +177,17 @@ def bind_built_materials(props):
         if item.material is not None:
             item = _copy_set(props, item)
         item.material = material
+        item.include = False  # already built, maybe from more than this set: Build All leaves it alone
         listed.add(material)
+
+
+def foreign_textures(item):
+    """How many of the row's material's textures aren't files of its set (a script mixed sets)."""
+    if item.material is None:
+        return 0
+    own = {_norm(entry.path) for entry in item.files}
+    paths = builder.texture_set_from_material(item.material).files.values()
+    return sum(1 for path in paths if _norm(path) not in own)
 
 
 # LiveMat materials already in the file
@@ -234,10 +244,19 @@ def add_material_sources(props):
 
 
 def list_scene_materials(props):
-    """Add the sources of unlisted LiveMat materials and scan. Returns how many were listed."""
+    """Add the sources of unlisted LiveMat materials and scan. Returns how many were listed.
+
+    Sets found in the added folders that no material uses start unticked, so
+    listing never queues new materials for Build All.
+    """
     before = len(unlisted_materials(props))
+    known = {(_norm(bpy.path.abspath(folder)), preset) for folder, preset in sources(props) if folder}
     add_material_sources(props)
+    added = {(_norm(bpy.path.abspath(folder)), preset) for folder, preset in sources(props) if folder} - known
     scan(props)
+    for item in props.sets:
+        if item.material is None and (_norm(item.folder), item.preset) in added:
+            item.include = False
     return before - len(unlisted_materials(props))
 
 

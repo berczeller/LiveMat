@@ -169,6 +169,7 @@ class SceneMaterialsTest(OperatorTestBase):
         self.assertEqual(sorted(item.material.name for item in rows), sorted(m.name for m in built))
         self.assertEqual(operators.unlisted_materials(self.props), [])
         self.assertIsNone(self.sets()["Barrel"].material)
+        self.assertFalse(any(item.include for item in rows))  # listed, not queued for Build All
         # Building one row builds its own material, not the other one sharing the set.
         index = next(i for i, item in enumerate(self.props.sets) if item.material == built[1])
         self.assertEqual(bpy.ops.livemat.build(index=index), {"FINISHED"})
@@ -182,9 +183,12 @@ class SceneMaterialsTest(OperatorTestBase):
         elsewhere = tempfile.mkdtemp()
         self.addCleanup(lambda: __import__("shutil").rmtree(elsewhere, ignore_errors=True))
         self.props.folder = elsewhere
+        make_texture_set(self.folder, "Unused", METAL_ROUGH)
         operators.list_scene_materials(self.props)
         self.assertEqual(len(self.props.sources), 1)
         self.assertEqual(self.sets()["Crate"].material, material)
+        self.assertFalse(self.sets()["Unused"].include)  # found in an added folder: not queued to be created
+        self.assertEqual(operators.foreign_textures(self.sets()["Crate"]), 0)
 
 
 class BuildTest(OperatorTestBase):
