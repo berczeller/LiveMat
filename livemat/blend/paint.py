@@ -51,6 +51,9 @@ def start(context, obj, layer):
     _return_modes[mesh.name] = context.mode
     if context.mode != "PAINT_VERTEX":
         bpy.ops.object.mode_set(mode="VERTEX_PAINT")  # from Edit Mode this also writes PAINT into the mesh
+    from . import brush
+
+    brush.activate(context, "VERTEX_PAINT")
     data.make_active(mesh, data.PAINT)
     _last[mesh.name] = _checksum(mesh)
 

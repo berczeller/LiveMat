@@ -14,7 +14,7 @@ from bpy.props import (
 )
 
 from .. import icons
-from . import composite, data
+from . import brush, composite, data
 
 BLEND_MODES = [
     ("VERTEX", "Vertex Blend", "Blend by the mesh's vertex colors: R, G, B pick the layers, A is ambient occlusion", "VPAINT_HLT", 0),
@@ -212,6 +212,41 @@ class LiveMatBlendTool(bpy.types.PropertyGroup):
     )
     visible_only: BoolProperty(name="Visible Only", default=True, description="A rectangle skips polygons hidden behind others")
     mode: EnumProperty(name="Blend Mode", items=BLEND_MODES, default="VERTEX", description="Blend mode for new Blend materials")
+    brush_mode: EnumProperty(
+        name="Brush",
+        items=[
+            ("PAINT", "Paint", "Paint the channel in: white", "BRUSH_DATA", 0),
+            ("ERASE", "Erase", "Paint the channel out: black. Ctrl swaps while painting", "X", 1),
+        ],
+        default="PAINT",
+        update=brush.settings_changed,
+    )
+    brush_size: IntProperty(
+        name="Size", default=60, min=1, max=2000, subtype="PIXEL", update=brush.settings_changed,
+        description="Brush radius on screen",
+    )
+    brush_opacity: FloatProperty(
+        name="Opacity", default=1.0, min=0.0, max=1.0, subtype="FACTOR", update=brush.settings_changed,
+        description="Most a stroke can add, however often it passes over the same spot",
+    )
+    brush_hardness: FloatProperty(
+        name="Hardness", default=0.8, min=0.0, max=1.0, subtype="FACTOR", update=brush.settings_changed,
+        description="How much of the tip paints at full strength before it softens toward the edge",
+    )
+    brush_tip: EnumProperty(
+        name="Tip",
+        items=[
+            ("ROUND", "Round", "A round tip, like Painter's default brush", "MESH_CIRCLE", 0),
+            ("SQUARE", "Square", "A square tip", "MESH_PLANE", 1),
+            ("IMAGE", "Image", "Your own alpha: an image whose brightness is the tip shape", "IMAGE_DATA", 2),
+        ],
+        default="ROUND",
+        update=brush.settings_changed,
+    )
+    brush_alpha: PointerProperty(
+        type=bpy.types.Image, name="Alpha", update=brush.settings_changed,
+        description="Image used as the tip: white paints, black doesn't, like a Painter alpha",
+    )
     export_preset: EnumProperty(name="Layout", items=lambda self, context: _export_presets(), default=0)
     export_format: EnumProperty(
         name="Format", items=[("PNG", "PNG", "8-bit PNG"), ("TARGA", "TGA", "8-bit TGA")], default="PNG"

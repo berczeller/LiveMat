@@ -23,6 +23,13 @@ def _chip(layout, channel):
     layout.label(text="", icon_value=icons.get(f"channel_{channel.lower()}"))
 
 
+def _sub(layout, title, key, icon="NONE", closed=False):
+    """A nested dropdown inside a section. None while closed."""
+    header, body = layout.panel(f"livemat_blend_{key}", default_closed=closed)
+    header.label(text=title, icon=icon)
+    return body.column() if body is not None else None
+
+
 def _blend_material(obj):
     material = obj.active_material
     return material if material is not None and material.get("livemat_is_blend") else None
@@ -158,6 +165,8 @@ def _draw_switch(layout, mode):
 
 def _draw_materials(layout, material, section, end_section):
     body = section(layout, "Materials", "blend")
+    if body is None:
+        return
     if material is None:
         _hint(body, "Base, then R, G and B on top. A is AO")
         row = body.row()
@@ -187,15 +196,7 @@ def _draw_layer_settings(layout, mesh, layer):
     col = layout.column(align=True)
     col.prop(layer, "opacity", slider=True)
     if layer.kind == "PAINT":
-        col.prop(layer, "paint_value", slider=True)
-        row = layout.row(align=True)
-        row.scale_y = 1.3
-        if mesh.livemat_blend.painting == layer.uid:
-            row.active_default = True
-            row.operator("livemat.blend_paint_done", icon="CHECKMARK")
-            _hint(layout, "White adds, black removes")
-        else:
-            row.operator("livemat.blend_paint", icon="BRUSH_DATA")
+        col.prop(layer, "paint_value", slider=True)  # painted with the Brush section
     elif layer.kind == "GENERATOR":
         col = layout.column(align=True)
         col.prop(layer, "generator", text="")
@@ -226,6 +227,8 @@ def _draw_vertex(layout, context, mesh, section, end_section):
 
     if mesh.color_attributes.get(data.FINAL) is None:
         body = section(layout, "Vertex Mask", "layers")
+        if body is None:
+            return
         _hint(body, f"{mesh.name} has no vertex mask yet")
         row = body.row()
         row.scale_y = 1.3
@@ -236,9 +239,56 @@ def _draw_vertex(layout, context, mesh, section, end_section):
 
     # Channel and its layers
     body = section(layout, "Vertex Mask", "layers")
+    if body is not None:
+        _draw_layers(body, context, mesh)
+        end_section(body)
+
+    # Painting values onto polygons
+    body = section(layout, "Fill", "fill")
+    if body is not None:
+        _draw_fill(body, tool, editing)
+        end_section(body)
+
+    body = section(layout, "Brush", "BRUSH_DATA", key="blend_brush")
+    if body is not None:
+        painting = bool(state.painting)
+        row = body.row()
+        row.scale_y = 1.3
+        if painting:
+            row.active_default = True
+            row.operator("livemat.blend_paint_done", icon="CHECKMARK")
+        else:
+            row.operator("livemat.blend_brush", icon="BRUSH_DATA")
+        _draw_brush(body, tool)
+        end_section(body)
+
+    if editing:
+        body = section(layout, "Selections", "selection", closed=True)
+        if body is not None:
+            _draw_selections(body, state, tool)
+            end_section(body)
+
+
+def _draw_brush(layout, tool):
+    """Size, opacity, hardness and tip of the LiveMat brush, shared by both Blend modes."""
+    layout.row(align=True).prop(tool, "brush_mode", expand=True)
+    col = layout.column(align=True)
+    col.prop(tool, "brush_size")
+    col.prop(tool, "brush_opacity", slider=True)
+    col.prop(tool, "brush_hardness", slider=True)
+    layout.row(align=True).prop(tool, "brush_tip", expand=True)
+    if tool.brush_tip == "IMAGE":
+        row = layout.row(align=True)
+        row.template_ID(tool, "brush_alpha", open="image.open")
+        if tool.brush_alpha is None:
+            _hint(layout, "Load a grayscale alpha: white paints")
+
+
+def _draw_layers(body, context, mesh):
+    state = mesh.livemat_blend
     row = body.row(align=True)
     row.scale_y = 1.2
-    row.prop(state, "channel", expand=True)
+    row.prop(state, "channel", expand=True, icon_only=True)  # the chips carry the letters
     row.separator()
     view = current_view(context, mesh)
     for mode, icon, tip in (("MATERIAL", "MATERIAL", "Material"), ("COLORS", "COLOR", "Mask"), ("CHANNEL", "IMAGE_ALPHA", "Channel")):
@@ -257,12 +307,13 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     side.operator("livemat.blend_layer_move", text="", icon="TRIA_DOWN").direction = "DOWN"
     active = data.active_layer(mesh, channel)
     if active is not None:
-        _draw_layer_settings(body, mesh, active)
+        settings = _sub(body, f"{active.name} Settings", "layer_settings", "PROPERTIES")
+        if settings is not None:
+            _draw_layer_settings(settings, mesh, active)
     body.prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
-    end_section(body)
 
-    # Painting values onto polygons
-    body = section(layout, "Fill", "fill")
+
+def _draw_fill(body, tool, editing):
     row = body.row(align=True)
     row.prop(tool, "value", slider=True)
     sub = row.row(align=True)
@@ -284,43 +335,45 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     else:
         row.active_default = True
         row.operator("object.mode_set", text="Fill in Edit Mode", icon="EDITMODE_HLT").mode = "EDIT"
-    end_section(body)
 
-    if editing:
-        body = section(layout, "Selections", "selection")
+
+def _draw_selections(body, state, tool):
+    row = body.row(align=True)
+    for target, icon in (("EDGE", "EDGESEL"), ("VERT", "VERTEXSEL"), ("FACE", "FACESEL")):
+        row.operator("livemat.blend_select_angle", text="", icon=icon).target = target
+    row.label(text="By Edge Angle")
+    row.popover("LIVEMAT_PT_blend_angle_options", text="", icon="PREFERENCES")
+    row = body.row()
+    row.template_list("LIVEMAT_UL_blend_sets", "", state, "sets", state, "active_set", rows=3)
+    side = row.column(align=True)
+    side.operator("livemat.blend_set_add", text="", icon="ADD")
+    side.operator("livemat.blend_set_remove", text="", icon="REMOVE")
+    if len(state.sets):
         row = body.row(align=True)
-        for target, icon in (("EDGE", "EDGESEL"), ("VERT", "VERTEXSEL"), ("FACE", "FACESEL")):
-            row.operator("livemat.blend_select_angle", text="", icon=icon).target = target
-        row.label(text="By Edge Angle")
-        row.popover("LIVEMAT_PT_blend_angle_options", text="", icon="PREFERENCES")
-        row = body.row()
-        row.template_list("LIVEMAT_UL_blend_sets", "", state, "sets", state, "active_set", rows=3)
-        side = row.column(align=True)
-        side.operator("livemat.blend_set_add", text="", icon="ADD")
-        side.operator("livemat.blend_set_remove", text="", icon="REMOVE")
-        if len(state.sets):
-            row = body.row(align=True)
-            row.prop(tool, "combine", text="")
-            row.operator("livemat.blend_set_combine", text="Combine Ticked", icon="SELECT_EXTEND")
-        end_section(body)
+        row.prop(tool, "combine", text="")
+        row.operator("livemat.blend_set_combine", text="Combine Ticked", icon="SELECT_EXTEND")
 
 
 def _draw_mask(layout, context, obj, material, section, end_section):
     body = section(layout, "Packed Mask", "layers")
+    if body is None:
+        return
     if material is None:
         _hint(body, "Create a Blend material to paint its mask")
         end_section(body)
         return
     setup = material.livemat_blend_material
-    col = body.column()
-    col.use_property_split = True
-    col.use_property_decorate = False
-    row = col.row(align=True)
-    row.prop(setup, "mask_image", text="Mask")
-    row.operator("livemat.blend_mask_new", text="", icon="ADD")
-    col.prop(setup, "macro_normal", text="Normal")
-    col.prop_search(setup, "uv_map", obj.data, "uv_layers", text="UV Map")
-    col.prop(setup, "resolution", text="Size")
+    maps = _sub(body, "Maps", "mask_maps", "IMAGE_DATA")
+    if maps is not None:
+        col = maps.column()
+        col.use_property_split = True
+        col.use_property_decorate = False
+        row = col.row(align=True)
+        row.prop(setup, "mask_image", text="Mask")
+        row.operator("livemat.blend_mask_new", text="", icon="ADD")
+        col.prop(setup, "macro_normal", text="Normal")
+        col.prop_search(setup, "uv_map", obj.data, "uv_layers", text="UV Map")
+        col.prop(setup, "resolution", text="Size")
 
     body.separator(factor=0.5)
     row = body.row(align=True)
@@ -342,11 +395,16 @@ def _draw_mask(layout, context, obj, material, section, end_section):
         row = body.row()
         row.enabled = obj.data.color_attributes.get(data.FINAL) is not None
         row.operator("livemat.blend_mask_from_vertex", icon="VPAINT_HLT")
+    brush_body = _sub(body, "Brush", "mask_brush", "BRUSH_DATA")
+    if brush_body is not None:
+        _draw_brush(brush_body, context.scene.livemat_blend_tool)
     end_section(body)
 
 
 def _draw_export(layout, mesh, material, mode, tool, section, end_section):
-    body = section(layout, "Export", "export")
+    body = section(layout, "Export", "export", closed=True)
+    if body is None:
+        return
     if mode == "VERTEX":
         problems = export.issues(mesh)
         for problem in problems:

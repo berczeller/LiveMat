@@ -259,6 +259,36 @@ class LIVEMAT_OT_blend_paint(_MeshOperator, bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LIVEMAT_OT_blend_brush(_LayerOperator, bpy.types.Operator):
+    bl_idname = "livemat.blend_brush"
+    bl_label = "Paint with Brush"
+    bl_description = (
+        "Paint the active channel with the LiveMat brush: Paint adds, Erase removes. "
+        "Uses the active Paint layer, or adds one"
+    )
+
+    @classmethod
+    def poll(cls, context):
+        if not super().poll(context):
+            return False
+        mesh = _mesh(context)
+        return not mesh.livemat_blend.painting
+
+    def execute(self, context):
+        mesh = _mesh(context)
+        state = mesh.livemat_blend
+        if mesh.color_attributes.get(data.FINAL) is None:
+            data.composite_mesh(mesh)
+        layer = _active_layer(mesh)
+        if layer is None or layer.kind != "PAINT":
+            layer = data.add_layer(mesh, state.channel, "Brush")
+            layer.kind = "PAINT"
+            layer.paint_value = 1.0
+            data.composite_mesh(mesh)
+        paint.start(context, context.object, layer)
+        return {"FINISHED"}
+
+
 class LIVEMAT_OT_blend_paint_done(_MeshOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_paint_done"
     bl_label = "Done"
@@ -659,6 +689,7 @@ register, unregister = bpy.utils.register_classes_factory(
         LIVEMAT_OT_blend_layer_add,
         LIVEMAT_MT_blend_add_layer,
         LIVEMAT_OT_blend_paint,
+        LIVEMAT_OT_blend_brush,
         LIVEMAT_OT_blend_paint_done,
         LIVEMAT_OT_blend_bake,
         LIVEMAT_OT_blend_layer_remove,

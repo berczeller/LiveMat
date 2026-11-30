@@ -103,6 +103,9 @@ def paint_start(context, material, channel):
     build(material)
     if context.mode != "PAINT_TEXTURE":
         bpy.ops.object.mode_set(mode="TEXTURE_PAINT")
+    from . import brush
+
+    brush.activate(context, "TEXTURE_PAINT")
     context.scene.tool_settings.image_paint.mode = "MATERIAL"
     images = list(material.texture_paint_images)
     if paint in images:

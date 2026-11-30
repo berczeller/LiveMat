@@ -363,6 +363,81 @@ class EditModeLayersTest(BlendTestBase):
         self.assertEqual(bpy.context.mode, "EDIT_MESH")
 
 
+class BrushTest(BlendTestBase):
+    """The LiveMat brush: Blender's paint brushes set up from the Blend tab."""
+
+    def tearDown(self):
+        super().tearDown()
+        from livemat.blend import brush
+
+        for name in brush.NAMES.values():
+            if name in bpy.data.brushes:
+                bpy.data.brushes.remove(bpy.data.brushes[name])
+
+    def test_square_tip_fits_the_circle(self):
+        from livemat.blend import brush
+
+        tip = brush.tip_pixels("SQUARE", 1.0, size=64)[..., 3]
+        self.assertEqual(tip.shape, (64, 64))
+        self.assertAlmostEqual(float(tip[32, 32]), 1.0)
+        self.assertEqual(float(tip[0, 0]), 0.0)  # brush corners stay clear: the round falloff would cut them
+        self.assertEqual(float(tip[32, 2]), 0.0)
+        side = int(np.count_nonzero(tip[32] > 0.5))
+        self.assertAlmostEqual(side / 64, 1 / math.sqrt(2), delta=0.05)
+        soft = brush.tip_pixels("SQUARE", 0.0, size=64)[..., 3]
+        self.assertLess(float(soft[32, 20]), 1.0)  # softness fades in from the edge
+
+    def test_image_tip_reads_brightness(self):
+        from livemat.blend import brush
+
+        image = bpy.data.images.new("alpha", 4, 4, alpha=True)
+        pixels = np.zeros((4, 4, 4), dtype=np.float32)
+        pixels[..., 3] = 1.0
+        pixels[:, :2, :3] = 1.0  # left half white
+        image.pixels.foreach_set(pixels.ravel())
+        tip = brush.tip_pixels("IMAGE", 1.0, image=image, size=8)
+        self.assertTrue(np.allclose(tip[:, :4, 3], 1.0))
+        self.assertTrue(np.allclose(tip[:, 4:, 3], 0.0))
+        bpy.data.images.remove(image)
+
+    def test_hardness_curve(self):
+        from livemat.blend import brush
+
+        b = brush.ensure("VERTEX_PAINT")
+        brush.set_hardness(b, 0.8)
+        points = [tuple(round(v, 3) for v in p.location) for p in b.curve_distance_falloff.curves[0].points]
+        self.assertEqual(points, [(0.0, 1.0), (0.8, 1.0), (1.0, 0.0)])  # from the center (x 0) to the edge
+        brush.set_hardness(b, 1.0)
+        self.assertEqual(b.curve_distance_falloff_preset, "CONSTANT")
+
+    def test_sync_copies_the_settings(self):
+        from livemat.blend import brush
+
+        tool = bpy.context.scene.livemat_blend_tool
+        tool.brush_size, tool.brush_opacity, tool.brush_mode, tool.brush_tip = 33, 0.4, "ERASE", "SQUARE"
+        b = brush.sync(bpy.context, "TEXTURE_PAINT")
+        self.assertIsNotNone(b.asset_data)  # activatable
+        self.assertEqual((b.size, round(b.strength, 3)), (33, 0.4))
+        self.assertEqual(tuple(b.color), (0.0, 0.0, 0.0))  # Erase paints black
+        self.assertEqual(tuple(b.secondary_color), (1.0, 1.0, 1.0))  # Ctrl swaps back to white
+        self.assertEqual(b.texture.image.name, brush.TIP)
+        tool.brush_tip, tool.brush_mode = "ROUND", "PAINT"
+        b = brush.sync(bpy.context, "TEXTURE_PAINT")
+        self.assertIsNone(b.texture)
+        self.assertEqual(tuple(b.color), (1.0, 1.0, 1.0))
+
+    def test_paint_with_brush_adds_a_paint_layer(self):
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_fill(action="SET")  # the active layer is a Fill layer
+        self.assertEqual(bpy.ops.livemat.blend_brush(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "PAINT_VERTEX")
+        layer = data.active_layer(self.mesh)
+        self.assertEqual((layer.kind, layer.name), ("PAINT", "Brush"))
+        self.assertEqual(self.mesh.livemat_blend.painting, layer.uid)
+        self.assertEqual(bpy.ops.livemat.blend_paint_done(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+
+
 class ReviewRegressionTest(BlendTestBase):
     def test_new_layers_get_their_own_data(self):
         bpy.ops.livemat.blend_layer_add()
