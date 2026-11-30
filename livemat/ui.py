@@ -42,28 +42,37 @@ SLOT_PARAMETERS = {
     "emission": ((nodegroup.EMISSION_STRENGTH, "Intensity"),),
 }
 
-TITLE_GAP = 0.6  # separator factor around section titles and box edges
 SECTION_END_GAP = 0.6  # separator factor under each section's last row
 THUMB_SCALE = 3.4  # slot thumbnail size, in UI units
 PICKER_SCALE = 6.0  # thumbnail size inside the picker grid
 
 
-def section(layout, title, icon):
-    """A box with a colored icon and title. Returns the column to draw into."""
-    box = layout.box()
-    box.separator(factor=TITLE_GAP)
-    row = box.row(align=True)
-    row.separator(factor=TITLE_GAP)  # keep the icon off the box edge
-    row.label(text=title, icon_value=icons.get(icon))
-    inner = box.row()
-    inner.separator(factor=TITLE_GAP)
-    body = inner.column()
-    inner.separator(factor=TITLE_GAP)
-    return body
+def section(layout, title, icon, key=None, closed=False):
+    """A collapsible section with a colored icon, like a sub-panel. Blender remembers which are open.
+
+    Returns the column to draw into, or None while the section is closed.
+    """
+    header, body = layout.panel(f"livemat_{key or title.lower().replace(' ', '_')}", default_closed=closed)
+    custom = icons.get(icon)
+    if custom:
+        header.label(text=title, icon_value=custom)
+    else:
+        header.label(text=title, icon=icon)  # one of Blender's own icons
+    if body is None:
+        return None
+    return body.column()
+
+
+def subsection(layout, title, key, icon="NONE", closed=False):
+    """A nested dropdown inside a section, with one of Blender's own icons. None while closed."""
+    header, body = layout.panel(f"livemat_{key}", default_closed=closed)
+    header.label(text=title, icon=icon)
+    return body.column() if body is not None else None
 
 
 def end_section(body):
-    body.separator(factor=SECTION_END_GAP)
+    if body is not None:
+        body.separator(factor=SECTION_END_GAP)
 
 
 def main_button(layout):
@@ -101,6 +110,8 @@ def _draw_source_row(layout, owner, button, index=None):
 
 def draw_source(layout, props):
     body = section(layout, "Source", "source")
+    if body is None:
+        return
     _draw_source_row(body, props, "ADD")
     for index, source in enumerate(props.sources):
         body.separator(factor=0.4)
@@ -108,28 +119,23 @@ def draw_source(layout, props):
 
     body.separator(factor=0.5)
     main_button(body).operator("livemat.scan", icon="VIEWZOOM")
-
-    row = body.row(align=True)
-    row.prop(props, "recursive", text="Subfolders", toggle=True, icon="FILE_FOLDER")
-    row.prop(props, "create_missing", text="Create", toggle=True, icon="ADD")
-    row.prop(props, "rebuild", text="Rebuild", toggle=True, icon="TRASH")
     stale = watch.stale_count()
-    row = body.row(align=True)
-    refresh_button = row.row(align=True)
-    # Point at Refresh when exports changed textures Blender still shows the old version of.
-    refresh_button.active_default = bool(stale) and not props.auto_reload
-    refresh_button.operator("livemat.refresh", icon="FILE_REFRESH")
-    row.prop(props, "auto_reload", text="Auto", toggle=True, icon="TIME")
-    row.operator(
-        "livemat.authoring_view",
-        text="Neutral View",
-        icon="HIDE_OFF",
-        depress=props.authoring_view,
-    )
     if stale and not props.auto_reload:
-        hint = body.row()
-        hint.alert = True
-        hint.label(text=f"{plural(stale, 'texture')} changed on disk", icon="ERROR")
+        row = body.row(align=True)
+        row.alert = True
+        row.label(text=f"{plural(stale, 'texture')} changed on disk", icon="ERROR")
+        row.operator("livemat.refresh", text="Refresh", icon="FILE_REFRESH")
+
+    options = subsection(body, "Options", "source_options", "PREFERENCES", closed=True)
+    if options is not None:
+        row = options.row(align=True)
+        row.prop(props, "recursive", text="Subfolders", toggle=True, icon="FILE_FOLDER")
+        row.prop(props, "create_missing", text="Create", toggle=True, icon="ADD")
+        row.prop(props, "rebuild", text="Rebuild", toggle=True, icon="TRASH")
+        row = options.row(align=True)
+        row.operator("livemat.refresh", icon="FILE_REFRESH")
+        row.prop(props, "auto_reload", text="Auto", toggle=True, icon="TIME")
+        row.operator("livemat.authoring_view", text="Neutral View", icon="HIDE_OFF", depress=props.authoring_view)
     end_section(body)
 
 
@@ -153,6 +159,8 @@ def draw_sets(layout, props):
     if not props.sets:
         if props.scanned_folder or unlisted_materials(props):
             body = section(layout, "Texture Sets", "sets")
+            if body is None:
+                return
             if props.scanned_folder:
                 body.label(text="No texture sets found", icon="INFO")
             _draw_unlisted(body, props)
@@ -160,6 +168,8 @@ def draw_sets(layout, props):
         return
 
     body = section(layout, "Texture Sets", "sets")
+    if body is None:
+        return
     body.template_list("LIVEMAT_UL_sets", "", props, "sets", props, "active_set", rows=4)
     if _sources_changed(props):
         body.label(text="Sources changed, scan again", icon="ERROR")
@@ -170,7 +180,9 @@ def draw_sets(layout, props):
         info.label(text=f"{props.unmatched} unrecognized, {props.ignored} ignored files")
 
     if 0 <= props.active_set < len(props.sets):
-        draw_set(body, props, props.active_set)
+        details = subsection(body, props.sets[props.active_set].name, "set_details", "TEXTURE")
+        if details is not None:
+            draw_set(details, props, props.active_set)
 
     body.separator(factor=0.5)
     count = sum(1 for item in props.sets if item.include)
@@ -281,18 +293,26 @@ def draw_material(layout, material):
     group_node = builder.livemat_group_node(material)
 
     body = section(layout, "Textures", "textures")
-    for index, slot in enumerate(preset.slots):
-        if index:
-            body.separator(factor=0.8)
-        draw_slot(body, material, slot, nodes.get(slot.id), items.get(slot.id), group_node)
-    if not items:
-        hint = body.row()
-        hint.enabled = False
-        hint.label(text="Press Refresh to enable the texture picker", icon="INFO")
-    end_section(body)
+    if body is not None:
+        for slot in preset.slots:
+            node = nodes.get(slot.id)
+            image = node.image if node is not None else None
+            # One dropdown per slot, named after it and its file; empty slots start closed.
+            header, card = body.panel(f"livemat_slot_{slot.id}", default_closed=image is None)
+            shown = bpy.path.basename(image.filepath) if image is not None and image.filepath else None
+            header.label(text=f"{slot.label}  ·  {shown}" if shown else slot.label, icon="IMAGE_DATA" if image else "IMAGE")
+            if card is not None:
+                draw_slot(card.column(), material, slot, node, items.get(slot.id), group_node)
+        if not items:
+            hint = body.row()
+            hint.enabled = False
+            hint.label(text="Press Refresh to enable the texture picker", icon="INFO")
+        end_section(body)
 
     if state is not None:
-        body = section(layout, "Normals", "normals")
+        body = section(layout, "Normals", "normals", closed=True)
+        if body is None:
+            return
         row = body.split(factor=0.34)
         row.label(text="Baked For")
         row.prop(state, "tangents", text="")
@@ -323,11 +343,10 @@ def draw_slot(layout, material, slot, node, item, group_node):
         op = row.operator("livemat.clear_slot", text="", icon="X", emboss=False)
         op.material, op.slot = material.name, slot.id
 
-    name = info.row()
-    name.enabled = False
-    # The file name, not the datablock name (which can carry a .001 suffix).
-    shown = bpy.path.basename(image.filepath) if image is not None and image.filepath else None
-    name.label(text=shown or (image.name if image is not None else "None"))
+    if image is not None and not image.filepath:
+        name = info.row()
+        name.enabled = False
+        name.label(text=image.name)  # generated or packed: the dropdown header only shows file names
 
     if not slot.semantic("RGB"):
         # One channel: the slot name already says what it holds. Packed maps

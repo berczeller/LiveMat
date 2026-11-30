@@ -11,6 +11,8 @@ livemat/presets, loaded by core.presets.load_preset next to the built-in ones.
 
 def draw(layout, section, end_section):
     body = section(layout, "Templates", "templates")
+    if body is None:
+        return
     col = body.column()
     col.enabled = False
     col.label(text="Make your own presets here")
