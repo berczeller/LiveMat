@@ -66,13 +66,19 @@ class LIVEMAT_PT_blend_height(_Popover, bpy.types.Panel):
         setup = _blend_material(context.object).livemat_blend_material
         layout = self.layout
         layout.prop(setup, "use_height")
-        col = layout.column(align=True)
-        col.active = setup.use_height
+        body = layout.column()
+        body.active = setup.use_height
+        body.row(align=True).prop(setup, "height_curve", expand=True)
+        rust = setup.height_curve == "RUST"
+        prefix = "rust_" if rust else ""
+        col = body.column(align=True)
         for channel in LAYER_CHANNELS:
             row = col.row(align=True)
             _chip(row, channel)
-            row.prop(setup, f"factor_{channel.lower()}", slider=True)
-            row.prop(setup, f"falloff_{channel.lower()}", slider=True)
+            row.prop(setup, f"{prefix}factor_{channel.lower()}", slider=not rust)
+            row.prop(setup, f"{prefix}falloff_{channel.lower()}", slider=not rust)
+        if rust:
+            body.prop(setup, "rust_height_srgb")
 
 
 class LIVEMAT_PT_blend_fill_options(_Popover, bpy.types.Panel):
@@ -163,7 +169,8 @@ def _draw_materials(layout, material, section, end_section):
         row.prop(setup, f"layer_{channel.lower()}", text="")
     col = body.column(align=True)
     row = col.row(align=True)
-    row.popover("LIVEMAT_PT_blend_height", text="Height Blend" if setup.use_height else "Linear Blend", icon="MOD_DISPLACE")
+    label = ("Rust 4-Way Blend" if setup.height_curve == "RUST" else "Height Blend") if setup.use_height else "Linear Blend"
+    row.popover("LIVEMAT_PT_blend_height", text=label, icon="MOD_DISPLACE")
     row.operator("livemat.blend_material_rebuild", text="", icon="FILE_REFRESH")
     col.prop(setup, "ao_strength", text="AO Strength", slider=True)
     end_section(body)

@@ -261,6 +261,32 @@ def _falloff(channel):
     )
 
 
+# Rust's Standard Blend 4-Way ranges and defaults, so values copied from a Unity inspector fit.
+def _rust_factor(channel):
+    return FloatProperty(
+        name="Factor", default=8.0, min=0.0, max=16.0, update=_rebuild_material,
+        description=f"Rust's Blend Factor for the {channel} layer: higher lets lower mask and height values show it",
+    )
+
+
+def _rust_falloff(channel):
+    return FloatProperty(
+        name="Falloff", default=1.0, min=0.001, max=128.0, update=_rebuild_material,
+        description=f"Rust's Blend Falloff for the {channel} layer: higher gives a harder edge",
+    )
+
+
+HEIGHT_CURVES = [
+    ("LIVEMAT", "LiveMat", "Mask and height add up: where the mask is 1 the layer always shows", 0),
+    (
+        "RUST", "Rust 4-Way",
+        "Rust's Standard Blend 4-Way: saturate(pow(mask × height × (1 + Factor), Falloff)). "
+        "A fully painted layer still only shows where its height map is bright enough",
+        1,
+    ),
+]
+
+
 class LiveMatBlendMaterial(bpy.types.PropertyGroup):
     """A Blend material: Base, then R, G and B layers on top, with A as ambient occlusion."""
 
@@ -277,6 +303,20 @@ class LiveMatBlendMaterial(bpy.types.PropertyGroup):
     use_height: BoolProperty(
         name="Height Blend", default=True, update=_rebuild_material,
         description="Use each layer's height map to shape where it comes in. Off: plain linear blend by the mask",
+    )
+    height_curve: EnumProperty(name="Curve", items=HEIGHT_CURVES, default="LIVEMAT", update=_rebuild_material)
+    rust_factor_r: _rust_factor("R")
+    rust_factor_g: _rust_factor("G")
+    rust_factor_b: _rust_factor("B")
+    rust_falloff_r: _rust_falloff("R")
+    rust_falloff_g: _rust_falloff("G")
+    rust_falloff_b: _rust_falloff("B")
+    rust_height_srgb: BoolProperty(
+        name="Height Is sRGB", default=True, update=_rebuild_material,
+        description=(
+            "Decode the height maps from sRGB first, as Unity does for masks imported with sRGB on, "
+            "which is how Rust's blend masks usually are"
+        ),
     )
     ao_strength: FloatProperty(
         name="AO", default=1.0, min=0.0, max=1.0, subtype="FACTOR", update=_rebuild_material,

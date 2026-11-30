@@ -802,6 +802,31 @@ class BlendReviewRegressionTest(PixelMaskTest):
         self.set_mask_r(1.0)
         self.assertPixel(self.render(), moss, 0.02)
 
+    def rust_blend(self, base, layer):
+        self.obj.active_material = base
+        bpy.ops.livemat.blend_material_create()
+        setup = self.obj.active_material.livemat_blend_material
+        setup.layer_r = layer
+        setup.height_curve = "RUST"
+        setup.rust_height_srgb = False
+        setup.rust_factor_r = 1.0
+        setup.rust_falloff_r = 1.0
+        return setup
+
+    def test_rust_curve_multiplies_mask_and_height(self):
+        brick, moss = self.sources()
+        self.rust_blend(self.brick, self.moss)  # Moss height is 1: w = mask * 2
+        self.set_mask_r(0.0)
+        self.assertPixel(self.render(), brick, 0.02)
+        self.set_mask_r(0.25)
+        self.assertPixel(self.render(), tuple((a + b) / 2 for a, b in zip(brick, moss)), 0.02)
+
+    def test_rust_curve_needs_height_even_at_full_paint(self):
+        brick, moss = self.sources()
+        self.rust_blend(self.moss, self.brick)  # Brick height is 0, so it never shows
+        self.set_mask_r(1.0)
+        self.assertPixel(self.render(), moss, 0.02)
+
     def test_resolution_change_before_baking(self):
         from livemat.blend import texture
 

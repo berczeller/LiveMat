@@ -22,6 +22,12 @@ i being the layer's Factor and t its Falloff. Where the mask is 0 the layer
 never shows and where it's 1 it always does, whatever the height; in between,
 the height map decides where the edge falls. With i = 0, or height off, w is
 simply m.
+
+The Rust 4-Way curve copies Rust's Standard Blend 4-Way shader instead:
+    w = saturate(pow(m * h * (1 + F), P))
+F and P being Rust's Blend Factor and Falloff. Even a fully painted layer only
+shows where its height map is bright enough. Unity decodes Rust's masks from
+sRGB before the shader reads them, so h is decoded first when Height Is sRGB is on.
 """
 
 import bpy
@@ -146,6 +152,18 @@ def _srgb_encode(g, value, column):
     return mix.outputs[0]
 
 
+def _srgb_decode(g, value, column):
+    """sRGB to linear, exactly, as a GPU samples a texture imported with sRGB on."""
+    low = g.math("DIVIDE", column, value, 12.92)
+    high = g.math("POWER", column + 1, g.math("DIVIDE", column, g.math("ADD", column, value, 0.055), 1.055), 2.4)
+    above = g.math("GREATER_THAN", column, value, 0.04045)
+    mix = g.new("ShaderNodeMix", column + 2, data_type="FLOAT")
+    g.links.new(above, mix.inputs["Factor"])
+    g.links.new(low, mix.inputs[2])
+    g.links.new(high, mix.inputs[3])
+    return mix.outputs[0]
+
+
 def _mix(g, column, kind, factor, a, b):
     data_type = {"NodeSocketColor": "RGBA", "NodeSocketVector": "VECTOR", "NodeSocketFloat": "FLOAT"}[kind]
     node = g.new("ShaderNodeMix", column, data_type=data_type)
@@ -197,7 +215,14 @@ def build(material):
             continue
         layer = source_node(source, column - 2)
         m = channels[channel]
-        if setup.use_height:
+        if setup.use_height and setup.height_curve == "RUST":
+            height = layer.outputs["Height"]
+            if setup.rust_height_srgb:
+                height = _srgb_decode(g, height, column)
+            factor = 1.0 + getattr(setup, f"rust_factor_{channel.lower()}")
+            amount = g.math("MULTIPLY", column + 1, g.math("MULTIPLY", column + 1, m, height), factor)
+            weight = g.math("POWER", column + 1, amount, getattr(setup, f"rust_falloff_{channel.lower()}"), clamp=True)
+        elif setup.use_height:
             influence = getattr(setup, f"factor_{channel.lower()}")
             falloff = max(getattr(setup, f"falloff_{channel.lower()}"), 1e-4)
             mask_part = g.math("MULTIPLY_ADD", column, g.math("SUBTRACT", column, m, 0.5), influence + falloff)
