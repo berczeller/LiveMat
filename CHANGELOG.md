@@ -4,6 +4,15 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-11-30
+
+### Changed
+- The Blend materials list shows each material with its base color thumbnail after its Base, R, G or B chip, like the Texture Sets list. Base has a chip of its own.
+- The active material is a dropdown in the inspector, so its icon lines up with the other sections; a Blend material's picked source nests inside it.
+
+### Fixed
+- The Mask view went gray while painting with the brush. It now shows the whole mask in color and the brush paints in its channel's color; the Channel view still paints in gray.
+
 ## [0.6.0] - 2026-11-30
 
 ### Added
