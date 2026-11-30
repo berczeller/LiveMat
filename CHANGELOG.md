@@ -4,10 +4,11 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-11-30
+
 ### Added
 - More than one source in Build: the **+** next to the folder adds another folder with its own preset, and Scan Folder lists the sets of all of them.
 - LiveMat materials the Texture Sets list doesn't show, like ones built by a script, are listed when a file opens with an empty list, or with **List Them**. They match the set whose texture files they use, whatever their name, and materials built from the same set get a row each.
-
 - The Material inspector shows a Blend material's sources: pick Base, R, G or B to edit its textures, then Update Blend Material.
 
 ### Changed
@@ -17,6 +18,7 @@ All notable changes to this project are documented here. The format follows Keep
 
 ### Fixed
 - Layers added in Object Mode got no data of their own until something was written into them.
+- Listing materials no longer queues them, or new sets from the folders it added, for Build Materials. A row whose material uses textures from other sets warns that building it replaces them.
 
 ## [0.4.0] - 2026-11-30
 
