@@ -28,7 +28,8 @@ class OperatorTestBase(unittest.TestCase):
         self.props.create_missing = True
         self.props.rebuild = False
         self.props.sets.clear()
-        self.props.scanned_folder = self.props.scanned_preset = ""
+        self.props.sources.clear()
+        self.props.scanned_folder = self.props.scanned_preset = self.props.scanned_sources = ""
 
     def tearDown(self):
         for collection in (bpy.data.objects, bpy.data.meshes, bpy.data.materials, bpy.data.node_groups, bpy.data.images):
@@ -66,6 +67,99 @@ class ScanTest(OperatorTestBase):
         bpy.ops.livemat.scan()
         self.assertFalse(self.sets()["Crate"].include)
         self.assertEqual(self.sets()["Crate"].material, other)
+
+
+class SourcesTest(OperatorTestBase):
+    """Several folders, each with its preset, scanned into one list."""
+
+    def second_folder(self):
+        folder = os.path.join(self.folder, "..", os.path.basename(self.folder) + "_second")
+        os.makedirs(folder, exist_ok=True)
+        self.addCleanup(lambda: __import__("shutil").rmtree(folder, ignore_errors=True))
+        return os.path.normpath(folder)
+
+    def test_scan_and_build_from_two_folders(self):
+        other = self.second_folder()
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        make_texture_set(other, "Barrel", METAL_ROUGH)
+        self.assertEqual(bpy.ops.livemat.source_add(), {"FINISHED"})
+        source = self.props.sources[0]
+        self.assertEqual(source.preset, "default_metal_rough")  # starts from the first source's preset
+        source.folder = other
+        bpy.ops.livemat.scan()
+        found = self.sets()
+        self.assertEqual(sorted(found), ["Barrel", "Crate"])
+        self.assertEqual(os.path.normcase(found["Barrel"].folder), os.path.normcase(other))
+        bpy.ops.livemat.build()
+        self.assertEqual(os.path.normcase(builder.material_folder(bpy.data.materials["Barrel"])), os.path.normcase(other))
+        self.assertEqual(os.path.normcase(builder.material_folder(bpy.data.materials["Crate"])), os.path.normcase(os.path.normpath(self.folder)))
+
+    def test_source_needs_a_preset_and_can_be_removed(self):
+        other = self.second_folder()
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        bpy.ops.livemat.source_add()
+        self.props.sources[0].folder = other
+        self.props.sources[0].preset = "NONE"
+        with self.assertRaises(RuntimeError):
+            bpy.ops.livemat.scan()
+        bpy.ops.livemat.source_remove(index=0)
+        self.assertEqual(len(self.props.sources), 0)
+        self.assertEqual(bpy.ops.livemat.scan(), {"FINISHED"})
+
+    def test_the_same_source_twice_is_scanned_once(self):
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        bpy.ops.livemat.source_add()
+        self.props.sources[0].folder = self.folder
+        bpy.ops.livemat.scan()
+        self.assertEqual(len(self.props.sets), 1)
+
+    def test_only_added_sources(self):
+        other = self.second_folder()
+        make_texture_set(other, "Barrel", METAL_ROUGH)
+        self.props.folder = ""
+        bpy.ops.livemat.source_add()
+        self.props.sources[0].folder = other
+        bpy.ops.livemat.scan()
+        self.assertEqual(sorted(self.sets()), ["Barrel"])
+
+
+class SceneMaterialsTest(OperatorTestBase):
+    """LiveMat materials built by a script, which the list didn't know about."""
+
+    def build_headless(self, name, *, folder):
+        from livemat import registry
+        from livemat.core import scanner
+
+        preset = registry.get("default_metal_rough")
+        texture_set = scanner.scan_folder(self.folder, preset).sets[0]
+        material = bpy.data.materials.new(name)
+        builder.build_material(material, texture_set, preset, folder=folder)
+        return material
+
+    def test_listed_even_when_renamed_and_without_a_stored_folder(self):
+        from livemat import operators
+
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        material = self.build_headless("MI_Something", folder=None)
+        self.props.folder = ""
+        self.assertEqual(operators.unlisted_materials(self.props), [material])
+        self.assertEqual(bpy.ops.livemat.list_scene_materials(), {"FINISHED"})
+        self.assertEqual(os.path.normcase(os.path.normpath(self.props.folder)), os.path.normcase(os.path.normpath(self.folder)))
+        self.assertEqual(self.props.preset, "default_metal_rough")
+        self.assertEqual(self.sets()["Crate"].material, material)  # matched by the key it was built from
+        self.assertEqual(operators.unlisted_materials(self.props), [])
+
+    def test_adds_a_source_next_to_the_main_one(self):
+        from livemat import operators
+
+        make_texture_set(self.folder, "Crate", METAL_ROUGH)
+        material = self.build_headless("Crate", folder=self.folder)
+        elsewhere = tempfile.mkdtemp()
+        self.addCleanup(lambda: __import__("shutil").rmtree(elsewhere, ignore_errors=True))
+        self.props.folder = elsewhere
+        operators.list_scene_materials(self.props)
+        self.assertEqual(len(self.props.sources), 1)
+        self.assertEqual(self.sets()["Crate"].material, material)
 
 
 class BuildTest(OperatorTestBase):

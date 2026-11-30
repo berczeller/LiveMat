@@ -4,13 +4,15 @@
 """LiveMat panels. One set of draw functions feeds the 3D Viewport sidebar,
 the Shader Editor sidebar and Material Properties."""
 
+import os
+
 import bpy
 
 from . import icons, registry, templates, thumbs, watch
 from .blend import ui as blend_ui
 from .build import material as builder
 from .build import nodegroup, tangents
-from .operators import plural
+from .operators import plural, source_signature, unlisted_materials
 
 SEMANTIC_NAMES = {
     "base_color": "Base Color",
@@ -82,14 +84,27 @@ def active_material(context):
 # Source and texture sets
 
 
-def draw_source(layout, props):
-    body = section(layout, "Source", "source")
-    col = body.column(align=True)
-    col.prop(props, "folder", text="")
+def _draw_source_row(layout, owner, button, index=None):
+    """A folder with its preset under it. `button` is the icon of the button beside the folder."""
+    col = layout.column(align=True)
+    row = col.row(align=True)
+    row.prop(owner, "folder", text="")
+    if index is None:
+        row.operator("livemat.source_add", text="", icon=button)
+    else:
+        row.operator("livemat.source_remove", text="", icon=button).index = index
     row = col.row(align=True)
     # Red until a preset is picked, so the empty choice can't be missed.
-    row.alert = props.preset == registry.NONE
-    row.prop(props, "preset", text="")
+    row.alert = owner.preset == registry.NONE
+    row.prop(owner, "preset", text="")
+
+
+def draw_source(layout, props):
+    body = section(layout, "Source", "source")
+    _draw_source_row(body, props, "ADD")
+    for index, source in enumerate(props.sources):
+        body.separator(factor=0.4)
+        _draw_source_row(body, source, "X", index)
 
     body.separator(factor=0.5)
     main_button(body).operator("livemat.scan", icon="VIEWZOOM")
@@ -118,18 +133,37 @@ def draw_source(layout, props):
     end_section(body)
 
 
+def _draw_unlisted(body, props):
+    """Offer to list LiveMat materials built elsewhere (scripts, other files) that the list misses."""
+    missing = len(unlisted_materials(props))
+    if not missing:
+        return
+    row = body.row(align=True)
+    row.label(text=f"{plural(missing, 'LiveMat material')} not listed", icon="MATERIAL")
+    row.operator("livemat.list_scene_materials", icon="ADD")
+
+
+def _sources_changed(props):
+    if props.scanned_sources:
+        return props.scanned_sources != source_signature(props)
+    return props.scanned_preset != props.preset  # scanned before sources existed
+
+
 def draw_sets(layout, props):
     if not props.sets:
-        if props.scanned_folder:
+        if props.scanned_folder or unlisted_materials(props):
             body = section(layout, "Texture Sets", "sets")
-            body.label(text="No texture sets found", icon="INFO")
+            if props.scanned_folder:
+                body.label(text="No texture sets found", icon="INFO")
+            _draw_unlisted(body, props)
             end_section(body)
         return
 
     body = section(layout, "Texture Sets", "sets")
     body.template_list("LIVEMAT_UL_sets", "", props, "sets", props, "active_set", rows=4)
-    if props.scanned_preset != props.preset:
-        body.label(text="Preset changed, scan again", icon="ERROR")
+    if _sources_changed(props):
+        body.label(text="Sources changed, scan again", icon="ERROR")
+    _draw_unlisted(body, props)
     if props.ignored or props.unmatched:
         info = body.row()
         info.enabled = False
@@ -146,8 +180,14 @@ def draw_sets(layout, props):
 
 def draw_set(layout, props, index):
     item = props.sets[index]
-    preset = registry.get(props.scanned_preset)
+    preset = registry.get(item.preset or props.scanned_preset)
     col = layout.column()
+    if len(props.sources) and item.folder:
+        # Several sources: say where this set comes from.
+        source = col.row()
+        source.enabled = False
+        name = registry.get(item.preset).name if registry.get(item.preset) else item.preset
+        source.label(text=f"{os.path.basename(item.folder) or item.folder}, {name}", icon="FILE_FOLDER")
     col.prop(item, "material", text="")
     built_with = registry.get(item.material.get("livemat_preset", "")) if item.material else None
     if built_with is not None:

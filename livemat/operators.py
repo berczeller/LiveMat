@@ -34,65 +34,179 @@ class ScanError(Exception):
     pass
 
 
-def scan(props):
-    """Scan the scene's folder with its preset and refresh the set list.
+def sources(props):
+    """(folder as typed, preset id) of every source: the main one, then the added ones."""
+    return [(props.folder, props.preset)] + [(source.folder, source.preset) for source in props.sources]
 
-    Choices made on a previous scan of the same folder and preset (included,
-    target material) are kept, so scanning again is safe.
-    """
-    folder = bpy.path.abspath(props.folder)
-    if not props.folder or not os.path.isdir(folder):
+
+def _same_folder(a, b):
+    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+
+
+def source_jobs(props):
+    """(absolute folder, preset) for each filled-in source, without repeats. Raises ScanError."""
+    filled = [(raw, preset_id) for raw, preset_id in sources(props) if raw]
+    if not filled:
         raise ScanError("Pick a folder with textures first")
-    preset = registry.get(props.preset)
-    if preset is None:
-        raise ScanError("Pick a preset first")
+    jobs = []
+    for raw, preset_id in filled:
+        folder = os.path.normpath(bpy.path.abspath(raw))
+        if not os.path.isdir(folder):
+            raise ScanError("Pick a folder with textures first" if len(filled) == 1 else f"Can't find the folder {raw}")
+        preset = registry.get(preset_id)
+        if preset is None:
+            raise ScanError("Pick a preset first" if len(filled) == 1 else f"Pick a preset for {os.path.basename(folder) or folder}")
+        if not any(_same_folder(folder, f) and preset.id == p.id for f, p in jobs):
+            jobs.append((folder, preset))
+    return jobs
 
-    result = scanner.scan_folder(folder, preset, recursive=props.recursive)
-    same_source = props.scanned_folder == folder and props.scanned_preset == preset.id
-    previous = {item.key: (item.include, item.material) for item in props.sets} if same_source else {}
+
+def source_signature(props):
+    """What the set list depends on, to tell when the sources changed since the last scan."""
+    signature = []
+    for raw, preset_id in sources(props):
+        if raw:
+            signature.append([os.path.normcase(os.path.normpath(bpy.path.abspath(raw))), preset_id])
+    return json.dumps(signature)
+
+
+def scan(props):
+    """Scan every source folder with its preset and refresh the set list.
+
+    Choices made on a previous scan (included, target material) are kept for
+    sets found again in the same folder with the same preset, so scanning
+    again is safe.
+    """
+    jobs = source_jobs(props)
+    previous = {
+        (os.path.normcase(item.folder or props.scanned_folder), item.preset or props.scanned_preset, item.key): (
+            item.include,
+            item.material,
+        )
+        for item in props.sets
+    }
     by_key = materials_by_key()
 
+    results = []
     props.sets.clear()
-    for texture_set in result.sets:
-        item = props.sets.add()
-        item.name = texture_set.name
-        item.key = texture_set.key
-        for slot_id, path in texture_set.files.items():
-            entry = item.files.add()
-            entry.slot = slot_id
-            entry.path = path
-            entry.udim = slot_id in texture_set.udim_slots
-        item.duplicates = sum(len(paths) for paths in texture_set.duplicates.values())
-        if texture_set.key in previous:
-            item.include, item.material = previous[texture_set.key]
-        else:
-            item.material = by_key.get(texture_set.key)
+    for folder, preset in jobs:
+        result = scanner.scan_folder(folder, preset, recursive=props.recursive)
+        results.append(result)
+        for texture_set in result.sets:
+            item = props.sets.add()
+            item.name = texture_set.name
+            item.key = texture_set.key
+            item.folder = folder
+            item.preset = preset.id
+            for slot_id, path in texture_set.files.items():
+                entry = item.files.add()
+                entry.slot = slot_id
+                entry.path = path
+                entry.udim = slot_id in texture_set.udim_slots
+            item.duplicates = sum(len(paths) for paths in texture_set.duplicates.values())
+            kept = previous.get((os.path.normcase(folder), preset.id, texture_set.key))
+            if kept is not None:
+                item.include, item.material = kept
+            else:
+                item.material = by_key.get(texture_set.key)
 
-    props.ignored = len(result.ignored)
-    props.unmatched = len(result.unmatched)
-    props.scanned_folder = folder
-    props.scanned_preset = preset.id
+    props.ignored = sum(len(result.ignored) for result in results)
+    props.unmatched = sum(len(result.unmatched) for result in results)
+    props.scanned_folder = jobs[0][0]
+    props.scanned_preset = jobs[0][1].id
+    props.scanned_sources = source_signature(props)
     props.active_set = max(0, min(props.active_set, len(props.sets) - 1))
-    return result
+    return results
 
 
 def materials_by_key():
-    """Editable materials by matching key, preferring ones something uses."""
+    """Editable materials by matching key, preferring ones something uses.
+
+    A LiveMat material matches by the key it was built from, so it's found even
+    when it was renamed or built by a script; other materials match by name.
+    """
     found = {}
     candidates = [m for m in bpy.data.materials if not m.is_grease_pencil and m.library is None]
-    for material in sorted(candidates, key=lambda m: (m.users == 0, m.name)):
+    ordered = sorted(candidates, key=lambda m: (m.users == 0, m.name))
+    for material in ordered:
+        if material.get("livemat_key"):
+            found.setdefault(material["livemat_key"], material)
+    for material in ordered:
         found.setdefault(naming.asset_key(material.name), material)
     return found
+
+
+# LiveMat materials already in the file
+
+
+def livemat_materials():
+    """Editable materials LiveMat built, Blend materials aside."""
+    return [
+        m
+        for m in bpy.data.materials
+        if m.library is None and not m.is_grease_pencil and not m.get("livemat_is_blend") and registry.get(m.get("livemat_preset", ""))
+    ]
+
+
+def material_source(material):
+    """(folder, preset id) a LiveMat material came from, or None. Falls back to its textures' folder."""
+    folder = builder.material_folder(material)
+    if not folder:
+        folders = [os.path.dirname(path) for path in builder.texture_set_from_material(material).files.values()]
+        if not folders:
+            return None
+        try:
+            folder = os.path.commonpath(folders)
+        except ValueError:  # textures on different drives
+            folder = folders[0]
+    return os.path.normpath(folder), material["livemat_preset"]
+
+
+def unlisted_materials(props):
+    """LiveMat materials the Texture Sets list doesn't show."""
+    listed = {item.material for item in props.sets if item.material is not None}
+    return [m for m in livemat_materials() if m not in listed]
+
+
+def add_material_sources(props):
+    """Add the source folders of unlisted LiveMat materials. Returns how many sources were added."""
+    known = [(os.path.normpath(bpy.path.abspath(folder)), preset) for folder, preset in sources(props) if folder]
+    added = 0
+    for material in unlisted_materials(props):
+        source = material_source(material)
+        if source is None or not os.path.isdir(source[0]):
+            continue
+        folder, preset_id = source
+        if any(_same_folder(folder, f) and preset_id == p for f, p in known):
+            continue
+        if not props.folder:
+            props.folder, props.preset = folder, preset_id
+        else:
+            new = props.sources.add()
+            new.folder, new.preset = folder, preset_id
+        known.append((folder, preset_id))
+        added += 1
+    return added
+
+
+def list_scene_materials(props):
+    """Add the sources of unlisted LiveMat materials and scan. Returns how many were listed."""
+    before = len(unlisted_materials(props))
+    add_material_sources(props)
+    scan(props)
+    return before - len(unlisted_materials(props))
 
 
 def rescan_for(props, index):
     """Scan again so files exported since the last scan are used, and return the set
     that was at `index` (found by name, since new sets can shift the list), or None."""
-    key = props.sets[index].key if 0 <= index < len(props.sets) else None
-    scan(props)
-    if key is None:
+    if not 0 <= index < len(props.sets):
+        scan(props)
         return None
-    return next((item for item in props.sets if item.key == key), None)
+    old = props.sets[index]
+    wanted = (old.key, os.path.normcase(old.folder), old.preset)
+    scan(props)
+    return next((item for item in props.sets if (item.key, os.path.normcase(item.folder), item.preset) == wanted), None)
 
 
 def build_item(props, item, *, create):
@@ -103,10 +217,10 @@ def build_item(props, item, *, create):
             return None
         material = bpy.data.materials.new(item.name)
         item.material = material
-    preset = registry.get(props.scanned_preset)
+    preset = registry.get(item.preset or props.scanned_preset)
     refresh.set_cleared(material, ())
     builder.build_material(
-        material, item.texture_set(), preset, rebuild=props.rebuild, folder=props.scanned_folder
+        material, item.texture_set(), preset, rebuild=props.rebuild, folder=item.folder or props.scanned_folder
     )
     material["livemat_recursive"] = props.recursive
     if tangents.per_vertex(material):
@@ -405,15 +519,105 @@ class LIVEMAT_OT_authoring_view(bpy.types.Operator):
         return {"FINISHED"}
 
 
-register, unregister = bpy.utils.register_classes_factory(
-    (
-        LIVEMAT_OT_scan,
-        LIVEMAT_OT_build,
-        LIVEMAT_OT_assign,
-        LIVEMAT_OT_load_slot,
-        LIVEMAT_OT_clear_slot,
-        LIVEMAT_OT_switch_preset,
-        LIVEMAT_OT_refresh,
-        LIVEMAT_OT_authoring_view,
+class LIVEMAT_OT_source_add(bpy.types.Operator):
+    bl_idname = "livemat.source_add"
+    bl_label = "Add Source"
+    bl_description = "Add another folder and preset to scan together with this one"
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.livemat
+        source = props.sources.add()
+        source.preset = props.preset  # most folders share the first one's preset
+        return {"FINISHED"}
+
+
+class LIVEMAT_OT_source_remove(bpy.types.Operator):
+    bl_idname = "livemat.source_remove"
+    bl_label = "Remove Source"
+    bl_description = "Stop scanning this folder. Its materials stay in the file"
+    bl_options = {"REGISTER", "UNDO"}
+
+    index: IntProperty(options={"HIDDEN", "SKIP_SAVE"})
+
+    def execute(self, context):
+        props = context.scene.livemat
+        if not 0 <= self.index < len(props.sources):
+            return {"CANCELLED"}
+        props.sources.remove(self.index)
+        return {"FINISHED"}
+
+
+class LIVEMAT_OT_list_scene_materials(bpy.types.Operator):
+    bl_idname = "livemat.list_scene_materials"
+    bl_label = "List Them"
+    bl_description = (
+        "Add the folders of LiveMat materials in this file that the list doesn't show, "
+        "like ones built by a script, and scan"
     )
+    bl_options = {"REGISTER", "UNDO"}
+
+    def execute(self, context):
+        props = context.scene.livemat
+        try:
+            listed = list_scene_materials(props)
+        except ScanError as error:
+            self.report({"ERROR"}, str(error))
+            return {"CANCELLED"}
+        left = len(unlisted_materials(props))
+        message = f"Listed {plural(listed, 'material')}"
+        if left:
+            message += f". {plural(left, 'material')} still missing: their folders or texture files moved"
+        self.report({"WARNING"} if left else {"INFO"}, message)
+        return {"FINISHED"}
+
+
+def _list_on_open():
+    """On opening a file, list its LiveMat materials when nothing has been scanned yet."""
+    scene = bpy.context.scene
+    props = getattr(scene, "livemat", None) if scene else None
+    if props is None or len(props.sets) or not livemat_materials():
+        return None
+    try:
+        list_scene_materials(props)
+    except ScanError:
+        pass  # folders gone: the panel offers the button
+    return None
+
+
+@bpy.app.handlers.persistent
+def _on_load(_filepath=None, *_args):
+    if not bpy.app.timers.is_registered(_list_on_open):
+        bpy.app.timers.register(_list_on_open, first_interval=0.1)
+
+
+_classes = (
+    LIVEMAT_OT_scan,
+    LIVEMAT_OT_build,
+    LIVEMAT_OT_assign,
+    LIVEMAT_OT_load_slot,
+    LIVEMAT_OT_clear_slot,
+    LIVEMAT_OT_switch_preset,
+    LIVEMAT_OT_refresh,
+    LIVEMAT_OT_authoring_view,
+    LIVEMAT_OT_source_add,
+    LIVEMAT_OT_source_remove,
+    LIVEMAT_OT_list_scene_materials,
 )
+
+
+def register():
+    for cls in _classes:
+        bpy.utils.register_class(cls)
+    bpy.app.handlers.load_post.append(_on_load)
+    if not bpy.app.background:
+        _on_load()  # enabled with a file already open
+
+
+def unregister():
+    if _on_load in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_on_load)
+    if bpy.app.timers.is_registered(_list_on_open):
+        bpy.app.timers.unregister(_list_on_open)
+    for cls in reversed(_classes):
+        bpy.utils.unregister_class(cls)

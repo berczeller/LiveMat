@@ -95,9 +95,18 @@ class LiveMatSlotFile(bpy.types.PropertyGroup):
     udim: BoolProperty()
 
 
+class LiveMatSource(bpy.types.PropertyGroup):
+    """A folder and preset scanned next to the main ones."""
+
+    folder: StringProperty(name="Folder", subtype="DIR_PATH", description="Another folder with texture files")
+    preset: EnumProperty(name="Preset", items=registry.enum_items, description="How this folder's textures are named and packed")
+
+
 class LiveMatSet(bpy.types.PropertyGroup):
     # `name` comes from PropertyGroup and holds the set name.
     key: StringProperty()
+    folder: StringProperty()  # the source folder it was found in, absolute
+    preset: StringProperty()  # the preset it was scanned with
     include: BoolProperty(name="Include", default=True, description="Build this set")
     material: PointerProperty(
         type=bpy.types.Material,
@@ -118,8 +127,10 @@ class LiveMatSet(bpy.types.PropertyGroup):
 
 
 class LiveMatScene(bpy.types.PropertyGroup):
+    # The first source. More are in `sources`; these two stay so scripts and saved files keep working.
     folder: StringProperty(name="Folder", subtype="DIR_PATH", description="Folder with the texture files")
     preset: EnumProperty(name="Preset", items=registry.enum_items, description="How the textures are named and packed")
+    sources: CollectionProperty(type=LiveMatSource)
     recursive: BoolProperty(name="Subfolders", default=True, description="Also look inside subfolders")
     create_missing: BoolProperty(
         name="Create Missing",
@@ -142,6 +153,7 @@ class LiveMatScene(bpy.types.PropertyGroup):
     active_set: IntProperty()
     scanned_folder: StringProperty()
     scanned_preset: StringProperty()
+    scanned_sources: StringProperty()  # JSON of the sources the list came from, to spot changes
     ignored: IntProperty()
     unmatched: IntProperty()
 
@@ -150,7 +162,7 @@ class LiveMatScene(bpy.types.PropertyGroup):
     saved_view: StringProperty()
 
 
-_classes = (LiveMatSlotState, LiveMatMaterial, LiveMatSlotFile, LiveMatSet, LiveMatScene)
+_classes = (LiveMatSlotState, LiveMatMaterial, LiveMatSlotFile, LiveMatSource, LiveMatSet, LiveMatScene)
 
 
 def register():
