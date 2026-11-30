@@ -426,6 +426,43 @@ class BrushTest(BlendTestBase):
         self.assertIsNone(b.texture)
         self.assertEqual(tuple(b.color), (1.0, 1.0, 1.0))
 
+    def test_painting_keeps_the_mask_in_color(self):
+        from livemat.blend import paint
+
+        state = self.mesh.livemat_blend
+        state.channel = "G"
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_fill(action="SET")  # G = 0.5 on face 0
+        self.leave_edit()
+        state.channel = "R"
+        bpy.ops.livemat.blend_layer_add(kind="PAINT")
+        self.assertEqual(bpy.ops.livemat.blend_paint(), {"FINISHED"})
+        self.assertEqual(paint.tint(self.mesh), (1.0, 0.0, 0.0))  # the brush paints red on R
+        attribute = self.mesh.color_attributes[data.PAINT]
+        values = np.zeros(len(attribute.data) * 4, dtype=np.float32)
+        attribute.data.foreach_get("color_srgb", values)
+        values = values.reshape(-1, 4)
+        corners = self.corners_of_face(0)
+        self.assertTrue(np.allclose(values[corners, 1], 0.5, atol=0.01))  # G shows in the Paint attribute
+        # A red stroke on face 0 becomes the R layer's coverage there, and G is left alone.
+        values[corners, 0] = 1.0
+        attribute.data.foreach_set("color_srgb", values.ravel())
+        paint.sync(self.mesh)
+        bpy.ops.livemat.blend_paint_done()
+        final = final_values(self.mesh, "R")
+        self.assertTrue(all(final[i] == 255 for i in corners))
+        self.assertTrue(all(final_values(self.mesh, "G")[i] == 128 for i in corners))
+
+    def test_channel_view_paints_gray(self):
+        from livemat.blend import paint
+
+        self.mesh.livemat_blend.view_channel = "R"
+        bpy.ops.livemat.blend_layer_add(kind="PAINT")
+        bpy.ops.livemat.blend_paint()
+        self.assertEqual(paint.tint(self.mesh), (1.0, 1.0, 1.0))
+        bpy.ops.livemat.blend_paint_done()
+        self.mesh.livemat_blend.view_channel = ""
+
     def test_paint_with_brush_adds_a_paint_layer(self):
         self.edit_select_faces([0])
         bpy.ops.livemat.blend_fill(action="SET")  # the active layer is a Fill layer

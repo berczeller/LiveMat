@@ -101,7 +101,13 @@ def sync(context, mode):
     paint = getattr(context.tool_settings, SETTINGS[mode])
     unified = paint.unified_paint_settings
     erase = tool.brush_mode == "ERASE"
-    color, other = ((0.0, 0.0, 0.0), (1.0, 1.0, 1.0)) if erase else ((1.0, 1.0, 1.0), (0.0, 0.0, 0.0))
+    paint_color = (1.0, 1.0, 1.0)
+    obj = context.object
+    if mode == "VERTEX_PAINT" and obj is not None and obj.type == "MESH":
+        from . import paint
+
+        paint_color = paint.tint(obj.data)  # over the colored Mask view: the channel's color
+    color, other = ((0.0, 0.0, 0.0), paint_color) if erase else (paint_color, (0.0, 0.0, 0.0))
     brush.size = tool.brush_size
     brush.strength = tool.brush_opacity
     brush.color, brush.secondary_color = color, other

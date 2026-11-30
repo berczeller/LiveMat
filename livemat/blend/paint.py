@@ -3,11 +3,14 @@
 
 """Paint layers with Blender's own vertex paint brushes.
 
-Brushes can't be limited to one channel, so they paint a temporary
-grayscale attribute (PAINT) instead. While painting, the strokes are copied
-into the layer and the mask recomposited a moment after each change, so the
-material preview follows the brush. Leaving Vertex Paint (with Done or any
-other way) stores the strokes and removes the temporary attribute.
+Brushes can't be limited to one channel, so they paint a temporary attribute
+(PAINT) instead. Over the Mask view it holds the whole mask in color and the
+brush paints in its channel's color (red for R and so on), so the mask stays
+in color while painting and the strokes are that channel of PAINT. Over the
+Channel view, or for A, it's grayscale and the brush paints white. While
+painting, the strokes are copied into the layer and the mask recomposited a
+moment after each change, so the material preview follows the brush. Leaving
+Vertex Paint (with Done or any other way) stores the strokes and removes PAINT.
 """
 
 import zlib
@@ -22,6 +25,13 @@ DELAY = 0.1  # seconds after a stroke before the mask is recomposited
 
 _last = {}  # mesh name -> checksum of the strokes last copied, to skip our own updates
 _return_modes = {}  # mesh name -> the mode painting started from, session only
+_tinted = {}  # mesh name -> the R, G or B channel painted over a colored mask, session only
+TINTS = {"R": (1.0, 0.0, 0.0), "G": (0.0, 1.0, 0.0), "B": (0.0, 0.0, 1.0)}
+
+
+def tint(mesh):
+    """The brush color that paints `mesh`'s open layer in: its channel's color, or white."""
+    return TINTS.get(_tinted.get(mesh.name), (1.0, 1.0, 1.0))
 
 
 def return_mode(mesh):
@@ -43,10 +53,22 @@ def start(context, obj, layer):
     """Open `layer` for painting: fill PAINT with its strokes so far and enter Vertex Paint."""
     mesh = obj.data
     state = mesh.livemat_blend
+    channel = next((c for c in data.CHANNELS if any(l.uid == layer.uid for l in data.layers_of(state, c))), None)
+    colored = channel in TINTS and not state.view_channel
     with data.access(mesh) as acc:
         stored = acc.read_layer(data.layer_attribute(layer.uid))
         gray = stored[:, 0]
-        acc.write_colors(data.PAINT, np.stack([gray, gray, gray, np.ones_like(gray)], axis=1))
+        if colored:
+            rgba = data.composite_rgba(state, acc)  # the whole mask, in color
+            rgba[:, data.CHANNELS.index(channel)] = gray  # this channel shows the layer being painted
+            rgba[:, 3] = 1.0
+        else:
+            rgba = np.stack([gray, gray, gray, np.ones_like(gray)], axis=1)
+        acc.write_colors(data.PAINT, rgba)
+    if colored:
+        _tinted[mesh.name] = channel
+    else:
+        _tinted.pop(mesh.name, None)
     state.painting = layer.uid
     _return_modes[mesh.name] = context.mode
     if context.mode != "PAINT_VERTEX":
@@ -64,8 +86,11 @@ def _strokes(mesh):
         return None
     values = np.zeros(len(attribute.data) * 4, dtype=np.float32)
     attribute.data.foreach_get("color_srgb", values)
-    # The brush paints colors; its brightness is what counts.
-    return values.reshape(-1, 4)[:, :3].mean(axis=1)
+    values = values.reshape(-1, 4)
+    channel = _tinted.get(mesh.name)
+    if channel is not None:
+        return values[:, data.CHANNELS.index(channel)].copy()  # the brush paints that channel's color
+    return values[:, :3].mean(axis=1)  # a white brush on gray: brightness is what counts
 
 
 def _checksum(mesh):
@@ -101,6 +126,7 @@ def finish(mesh):
     if attribute is not None:
         mesh.color_attributes.remove(attribute)
     _last.pop(mesh.name, None)
+    _tinted.pop(mesh.name, None)
     data.composite_mesh(mesh)
 
 

@@ -198,16 +198,7 @@ def composite_mesh(mesh, bm=None):
     if not mesh.is_editmode:
         prune(mesh)
     with access(mesh, bm) as acc:
-        result = np.zeros((acc.count, 4), dtype=np.float32)
-        for index, channel in enumerate(CHANNELS):
-            stack = []
-            for layer in layers_of(state, channel):
-                if not layer.visible or not acc.has_layer(layer_attribute(layer.uid)):
-                    continue
-                stored = acc.read_layer(layer_attribute(layer.uid))
-                values, coverage = layer_values(layer, stored)
-                stack.append((values, coverage, layer.opacity, layer.blend_mode))
-            result[:, index] = composite.channel(state.base[index], stack, acc.count)
+        result = composite_rgba(state, acc)
         acc.write_colors(FINAL, result)
         if state.view_channel:
             column = result[:, CHANNELS.index(state.view_channel)]
@@ -215,6 +206,21 @@ def composite_mesh(mesh, bm=None):
             acc.write_colors(VIEW, gray)
     # While painting, the brushes must keep painting into the Paint attribute.
     make_active(mesh, PAINT if state.painting else VIEW if state.view_channel else FINAL)
+
+
+def composite_rgba(state, acc):
+    """Every channel's layers blended, as an (corners, 4) array. `acc` comes from access()."""
+    result = np.zeros((acc.count, 4), dtype=np.float32)
+    for index, channel in enumerate(CHANNELS):
+        stack = []
+        for layer in layers_of(state, channel):
+            if not layer.visible or not acc.has_layer(layer_attribute(layer.uid)):
+                continue
+            stored = acc.read_layer(layer_attribute(layer.uid))
+            values, coverage = layer_values(layer, stored)
+            stack.append((values, coverage, layer.opacity, layer.blend_mode))
+        result[:, index] = composite.channel(state.base[index], stack, acc.count)
+    return result
 
 
 def layer_values(layer, stored):
