@@ -7,6 +7,7 @@ mask of the current mode and its export. Secondary options live in popovers."""
 import bpy
 
 from .. import icons
+from ..style import gap, labeled, split
 from . import data, export
 from .ops import current_view
 
@@ -157,10 +158,9 @@ class LIVEMAT_PT_blend_export_options(_Popover, bpy.types.Panel):
 
 def _draw_switch(layout, mode):
     row = layout.row(align=True)
-    row.scale_y = 1.4
     row.operator("livemat.blend_mode", text="Vertex Blend", icon="VPAINT_HLT", depress=mode == "VERTEX").mode = "VERTEX"
     row.operator("livemat.blend_mode", text="Mask Blend", icon="TPAINT_HLT", depress=mode == "TEXTURE").mode = "TEXTURE"
-    layout.separator(factor=0.6)
+    gap(layout)
 
 
 def _draw_materials(layout, material, section, end_section):
@@ -168,9 +168,8 @@ def _draw_materials(layout, material, section, end_section):
     if body is None:
         return
     if material is None:
-        _hint(body, "Base, then R, G and B on top. A is AO")
         row = body.row()
-        row.scale_y = 1.3
+        row.active_default = True
         row.operator("livemat.blend_material_create", icon="NODE_MATERIAL")
         end_section(body)
         return
@@ -183,17 +182,16 @@ def _draw_materials(layout, material, section, end_section):
         row = col.row(align=True)
         _chip(row, channel)
         row.prop(setup, f"layer_{channel.lower()}", text="")
-    col = body.column(align=True)
-    row = col.row(align=True)
-    label = ("Rust 4-Way Blend" if setup.height_curve == "RUST" else "Height Blend") if setup.use_height else "Linear Blend"
-    row.popover("LIVEMAT_PT_blend_height", text=label, icon="MOD_DISPLACE")
-    col.prop(setup, "ao_strength", text="AO Strength", slider=True)
+    gap(body)
+    label = ("Rust 4-Way" if setup.height_curve == "RUST" else "Height") if setup.use_height else "Linear"
+    labeled(body, "Blend").popover("LIVEMAT_PT_blend_height", text=label, icon="MOD_DISPLACE")
+    split(body).prop(setup, "ao_strength", text="AO Strength", slider=True)
     end_section(body)
 
 
 def _draw_layer_settings(layout, mesh, layer):
     """Settings of the active layer, depending on its kind."""
-    col = layout.column(align=True)
+    col = split(layout)
     col.prop(layer, "opacity", slider=True)
     if layer.kind == "PAINT":
         col.prop(layer, "paint_value", slider=True)  # painted with the Brush section
@@ -214,7 +212,6 @@ def _draw_layer_settings(layout, mesh, layer):
         row.prop(layer, "high", slider=True)
         row.prop(layer, "invert", text="", icon="ARROW_LEFTRIGHT", toggle=True)
         row = layout.row(align=True)
-        row.scale_y = 1.3
         if not layer.baked:
             row.active_default = True
         row.operator("livemat.blend_bake", text="Rebake" if layer.baked else "Bake", icon="RENDER_STILL")
@@ -229,9 +226,7 @@ def _draw_vertex(layout, context, mesh, section, end_section):
         body = section(layout, "Vertex Mask", "layers")
         if body is None:
             return
-        _hint(body, f"{mesh.name} has no vertex mask yet")
         row = body.row()
-        row.scale_y = 1.3
         row.active_default = True
         row.operator("livemat.blend_start", icon="ADD")
         end_section(body)
@@ -253,9 +248,8 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     if body is not None:
         painting = bool(state.painting)
         row = body.row()
-        row.scale_y = 1.3
+        row.active_default = True  # the section's one main action
         if painting:
-            row.active_default = True
             row.operator("livemat.blend_paint_done", icon="CHECKMARK")
         else:
             row.operator("livemat.blend_brush", icon="BRUSH_DATA")
@@ -271,23 +265,19 @@ def _draw_vertex(layout, context, mesh, section, end_section):
 
 def _draw_brush(layout, tool):
     """Size, opacity, hardness and tip of the LiveMat brush, shared by both Blend modes."""
-    layout.row(align=True).prop(tool, "brush_mode", expand=True)
-    col = layout.column(align=True)
+    labeled(layout, "Mode").prop(tool, "brush_mode", expand=True)
+    col = split(layout)
     col.prop(tool, "brush_size")
     col.prop(tool, "brush_opacity", slider=True)
     col.prop(tool, "brush_hardness", slider=True)
-    layout.row(align=True).prop(tool, "brush_tip", expand=True)
+    labeled(layout, "Tip").prop(tool, "brush_tip", expand=True)
     if tool.brush_tip == "IMAGE":
-        row = layout.row(align=True)
-        row.template_ID(tool, "brush_alpha", open="image.open")
-        if tool.brush_alpha is None:
-            _hint(layout, "Load a grayscale alpha: white paints")
+        labeled(layout, "Alpha").template_ID(tool, "brush_alpha", open="image.open")
 
 
 def _draw_layers(body, context, mesh):
     state = mesh.livemat_blend
     row = body.row(align=True)
-    row.scale_y = 1.2
     row.prop(state, "channel", expand=True, icon_only=True)  # the chips carry the letters
     row.separator()
     view = current_view(context, mesh)
@@ -310,22 +300,24 @@ def _draw_layers(body, context, mesh):
         settings = _sub(body, f"{active.name} Settings", "layer_settings", "PROPERTIES")
         if settings is not None:
             _draw_layer_settings(settings, mesh, active)
-    body.prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
+    split(body).prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
 
 
 def _draw_fill(body, tool, editing):
+    row = labeled(body, "Value")
+    row.prop(tool, "value", text="", slider=True)
+    byte = row.row(align=True)
+    byte.ui_units_x = 2.2
+    byte.alignment = "RIGHT"
+    byte.label(text=f"{round(tool.value * 255)}")  # the byte the engine reads
+    gap(body)
     row = body.row(align=True)
-    row.prop(tool, "value", slider=True)
-    sub = row.row(align=True)
-    sub.ui_units_x = 2.2
-    sub.alignment = "RIGHT"
-    sub.label(text=f"{round(tool.value * 255)}")
-    row = body.row(align=True)
-    row.scale_y = 1.3
     if editing:
+        row.active_default = True
         row.operator("livemat.blend_polygon_fill", icon="RESTRICT_SELECT_OFF")
         row.popover("LIVEMAT_PT_blend_fill_options", text="", icon="PREFERENCES")
         row = body.row(align=True)
+        row.active_default = False
         row.operator("livemat.blend_fill", text="Set", icon="CHECKMARK").action = "SET"
         row.operator("livemat.blend_fill", text="Erase", icon="X").action = "ERASE"
         row.operator("livemat.blend_fill", text="Clear", icon="TRASH").action = "CLEAR"
@@ -375,9 +367,8 @@ def _draw_mask(layout, context, obj, material, section, end_section):
         col.prop_search(setup, "uv_map", obj.data, "uv_layers", text="UV Map")
         col.prop(setup, "resolution", text="Size")
 
-    body.separator(factor=0.5)
+    gap(body)
     row = body.row(align=True)
-    row.scale_y = 1.3
     for channel in data.CHANNELS:
         row.operator(
             "livemat.blend_mask_paint",
@@ -387,10 +378,8 @@ def _draw_mask(layout, context, obj, material, section, end_section):
         ).channel = channel
     if setup.painting:
         row = body.row()
-        row.scale_y = 1.3
         row.active_default = True
         row.operator("livemat.blend_mask_done", icon="CHECKMARK")
-        _hint(body, "White adds, black removes")
     else:
         row = body.row()
         row.enabled = obj.data.color_attributes.get(data.FINAL) is not None

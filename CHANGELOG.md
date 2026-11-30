@@ -13,6 +13,8 @@ All notable changes to this project are documented here. The format follows Keep
 ### Changed
 - Blend materials update by themselves as their source materials change, from the inspector, the node editor, a script or undo. The Update Blend Material button and the Blend tab's refresh button are gone.
 - Every section of the Build and Blend tabs folds into a dropdown that remembers whether it's open. Build options, added sources, the picked texture set and each texture slot have dropdowns of their own; empty slots, Normals, Selections and Export start closed.
+- A cleaner, Blender-native look: one row height, labels in a left column like the Properties editor, Blender's own icons in every header, and one accent button per section. Folders show their name (the full path is in the tooltip), packed channels sit on one row with their slider, and gray hint rows moved into tooltips.
+- Texture Sets shows a thumbnail of each set's base color, like a layer stack.
 
 ## [0.5.0] - 2026-11-30
 

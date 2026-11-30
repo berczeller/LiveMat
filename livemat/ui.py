@@ -13,6 +13,7 @@ from .blend import ui as blend_ui
 from .build import material as builder
 from .build import nodegroup, tangents
 from .operators import foreign_textures, plural, source_signature, unlisted_materials
+from .style import end_section, gap, labeled, primary, problem, section, split, subsection
 
 SEMANTIC_NAMES = {
     "base_color": "Base Color",
@@ -42,45 +43,9 @@ SLOT_PARAMETERS = {
     "emission": ((nodegroup.EMISSION_STRENGTH, "Intensity"),),
 }
 
-SECTION_END_GAP = 0.6  # separator factor under each section's last row
-THUMB_SCALE = 3.4  # slot thumbnail size, in UI units
+THUMB_SCALE = 3.0  # slot thumbnail size, in UI units
 PICKER_SCALE = 6.0  # thumbnail size inside the picker grid
-
-
-def section(layout, title, icon, key=None, closed=False):
-    """A collapsible section with a colored icon, like a sub-panel. Blender remembers which are open.
-
-    Returns the column to draw into, or None while the section is closed.
-    """
-    header, body = layout.panel(f"livemat_{key or title.lower().replace(' ', '_')}", default_closed=closed)
-    custom = icons.get(icon)
-    if custom:
-        header.label(text=title, icon_value=custom)
-    else:
-        header.label(text=title, icon=icon)  # one of Blender's own icons
-    if body is None:
-        return None
-    return body.column()
-
-
-def subsection(layout, title, key, icon="NONE", closed=False):
-    """A nested dropdown inside a section, with one of Blender's own icons. None while closed."""
-    header, body = layout.panel(f"livemat_{key}", default_closed=closed)
-    header.label(text=title, icon=icon)
-    return body.column() if body is not None else None
-
-
-def end_section(body):
-    if body is not None:
-        body.separator(factor=SECTION_END_GAP)
-
-
-def main_button(layout):
-    """A row for the section's main action, in the theme's accent color like Blender's dialogs."""
-    row = layout.row(align=True)
-    row.scale_y = 1.4
-    row.active_default = True
-    return row
+main_button = primary  # older name, still used by the Templates tab
 
 
 def active_material(context):
@@ -93,18 +58,18 @@ def active_material(context):
 # Source and texture sets
 
 
-def _draw_source_row(layout, owner, button, index=None):
-    """A folder with its preset under it. `button` is the icon of the button beside the folder."""
-    col = layout.column(align=True)
-    row = col.row(align=True)
-    row.prop(owner, "folder", text="")
+def _draw_source_row(layout, owner, index=None):
+    """Folder (its name; the full path is in the tooltip) and preset, in the label column layout."""
+    folder = bpy.path.abspath(owner.folder) if owner.folder else ""
+    name = os.path.basename(os.path.normpath(folder)) if folder else "Pick a folder"
+    row = labeled(layout, "Folder")
+    row.operator("livemat.source_pick", text=name, icon="FILE_FOLDER").index = -1 if index is None else index
     if index is None:
-        row.operator("livemat.source_add", text="", icon=button)
+        row.operator("livemat.source_add", text="", icon="ADD")
     else:
-        row.operator("livemat.source_remove", text="", icon=button).index = index
-    row = col.row(align=True)
-    # Red until a preset is picked, so the empty choice can't be missed.
-    row.alert = owner.preset == registry.NONE
+        row.operator("livemat.source_remove", text="", icon="X").index = index
+    row = labeled(layout, "Preset")
+    row.alert = owner.preset == registry.NONE  # red until a preset is picked
     row.prop(owner, "preset", text="")
 
 
@@ -112,45 +77,41 @@ def draw_source(layout, props):
     body = section(layout, "Source", "source")
     if body is None:
         return
-    _draw_source_row(body, props, "ADD")
+    _draw_source_row(body, props)
     if len(props.sources):
-        more = subsection(body, f"More Sources ({len(props.sources)})", "more_sources", "FILE_FOLDER", closed=True)
+        more = subsection(body, plural(len(props.sources), "more folder"), "more_sources", "FILE_FOLDER", closed=True)
         if more is not None:
             for index, source in enumerate(props.sources):
                 if index:
-                    more.separator(factor=0.4)
-                _draw_source_row(more, source, "X", index)
+                    gap(more)
+                _draw_source_row(more, source, index)
 
-    body.separator(factor=0.5)
-    main_button(body).operator("livemat.scan", icon="VIEWZOOM")
     stale = watch.stale_count()
     if stale and not props.auto_reload:
-        row = body.row(align=True)
-        row.alert = True
-        row.label(text=f"{plural(stale, 'texture')} changed on disk", icon="ERROR")
-        row.operator("livemat.refresh", text="Refresh", icon="FILE_REFRESH")
+        problem(body, f"{plural(stale, 'texture')} changed on disk").operator("livemat.refresh", text="Refresh")
+    gap(body)
+    row = labeled(body, "")
+    row.active_default = True
+    row.operator("livemat.scan", text="Scan", icon="VIEWZOOM")
 
     options = subsection(body, "Options", "source_options", "PREFERENCES", closed=True)
     if options is not None:
-        row = options.row(align=True)
-        row.prop(props, "recursive", text="Subfolders", toggle=True, icon="FILE_FOLDER")
-        row.prop(props, "create_missing", text="Create", toggle=True, icon="ADD")
-        row.prop(props, "rebuild", text="Rebuild", toggle=True, icon="TRASH")
-        row = options.row(align=True)
+        col = split(options)
+        col.prop(props, "recursive", text="Subfolders")
+        col.prop(props, "create_missing", text="Create Missing")
+        col.prop(props, "rebuild", text="Clean Rebuild")
+        col.prop(props, "auto_reload", text="Auto Reload")
+        row = labeled(options, "")
         row.operator("livemat.refresh", icon="FILE_REFRESH")
-        row.prop(props, "auto_reload", text="Auto", toggle=True, icon="TIME")
         row.operator("livemat.authoring_view", text="Neutral View", icon="HIDE_OFF", depress=props.authoring_view)
-    end_section(body)
 
 
 def _draw_unlisted(body, props):
     """Offer to list LiveMat materials built elsewhere (scripts, other files) that the list misses."""
     missing = len(unlisted_materials(props))
-    if not missing:
-        return
-    row = body.row(align=True)
-    row.label(text=f"{plural(missing, 'LiveMat material')} not listed", icon="MATERIAL")
-    row.operator("livemat.list_scene_materials", icon="ADD")
+    if missing:
+        row = problem(body, f"{plural(missing, 'material')} not listed")
+        row.operator("livemat.list_scene_materials", text="List Them")
 
 
 def _sources_changed(props):
@@ -166,72 +127,48 @@ def draw_sets(layout, props):
             if body is None:
                 return
             if props.scanned_folder:
-                body.label(text="No texture sets found", icon="INFO")
+                body.label(text="No texture sets found in the folders", icon="INFO")
             _draw_unlisted(body, props)
-            end_section(body)
         return
 
     body = section(layout, "Texture Sets", "sets")
     if body is None:
         return
-    body.template_list("LIVEMAT_UL_sets", "", props, "sets", props, "active_set", rows=4)
+    body.template_list("LIVEMAT_UL_sets", "", props, "sets", props, "active_set", rows=5)
     if _sources_changed(props):
-        body.label(text="Sources changed, scan again", icon="ERROR")
+        problem(body, "The sources changed").operator("livemat.scan", text="Scan")
     _draw_unlisted(body, props)
-    if props.ignored or props.unmatched:
-        info = body.row()
-        info.enabled = False
-        info.label(text=f"{props.unmatched} unrecognized, {props.ignored} ignored files")
-
     if 0 <= props.active_set < len(props.sets):
-        details = subsection(body, props.sets[props.active_set].name, "set_details", "TEXTURE")
-        if details is not None:
-            draw_set(details, props, props.active_set)
-
-    body.separator(factor=0.5)
+        gap(body)
+        draw_set(body, props, props.active_set)
+    gap(body)
     count = sum(1 for item in props.sets if item.include)
-    main_button(body).operator("livemat.build", text=f"Build {plural(count, 'Material')}", icon="MATERIAL")
-    end_section(body)
+    row = labeled(body, "")
+    row.active_default = True
+    row.operator("livemat.build", text=f"Build {plural(count, 'Material')}", icon="MATERIAL")
 
 
 def draw_set(layout, props, index):
     item = props.sets[index]
     preset = registry.get(item.preset or props.scanned_preset)
-    col = layout.column()
-    if len(props.sources) and item.folder:
-        # Several sources: say where this set comes from.
-        source = col.row()
-        source.enabled = False
-        name = registry.get(item.preset).name if registry.get(item.preset) else item.preset
-        source.label(text=f"{os.path.basename(item.folder) or item.folder}, {name}", icon="FILE_FOLDER")
-    col.prop(item, "material", text="")
+    col = split(layout)
+    col.prop(item, "material", text="Material")
     foreign = foreign_textures(item)
     if foreign:
-        warning = col.row()
-        warning.alert = True
-        warning.label(text=f"Uses {plural(foreign, 'texture')} from other sets. Build replaces them", icon="ERROR")
-    built_with = registry.get(item.material.get("livemat_preset", "")) if item.material else None
-    if built_with is not None:
-        # Its textures show in the Material panel; repeating them here is noise.
-        info = col.row()
-        info.enabled = False
-        info.label(text=f"Built with {built_with.name}", icon="CHECKMARK")
-    elif preset is not None:
-        # Not built yet: a preview of what the build will load.
+        problem(layout, f"{plural(foreign, 'texture')} from other sets: Build replaces them")
+    if item.material is None and preset is not None:
+        # Not built yet: what the build will load.
         files = {entry.slot: entry.path for entry in item.files}
-        grid = col.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
+        row = labeled(layout, "Loads")
+        grid = row.grid_flow(row_major=True, columns=4, even_columns=True, align=True)
         for slot in preset.slots:
             if slot.id in files:
                 cell = grid.column(align=True)
-                cell.template_icon(icon_value=thumbs.file_icon(files[slot.id]), scale=2.4)
-                label = cell.row()
-                label.alignment = "CENTER"
-                label.label(text=slot.label)
-    if item.duplicates:
-        col.label(text=f"Skipped {plural(item.duplicates, 'duplicate file')}", icon="INFO")
-    row = col.row(align=True)
+                cell.template_icon(icon_value=thumbs.file_icon(files[slot.id]), scale=2.0)
+                cell.label(text=slot.label)
+    row = labeled(layout, "")
     row.operator("livemat.build", text="Build", icon="MATERIAL").index = index
-    row.operator("livemat.assign", text="Assign to Selected", icon="RESTRICT_SELECT_OFF").index = index
+    row.operator("livemat.assign", text="Assign", icon="RESTRICT_SELECT_OFF").index = index
 
 
 # Material inspector
@@ -244,13 +181,8 @@ def draw_blend_sources(layout, material):
     """A Blend material has no textures of its own: pick one of its sources and inspect that."""
     wm = bpy.context.window_manager
     setup = material.livemat_blend_material
+    layout.label(text=material.name, icon="NODE_MATERIAL")
     row = layout.row(align=True)
-    row.label(text=material.name, icon="NODE_MATERIAL")
-    hint = row.row()
-    hint.enabled = False
-    hint.label(text="Blend")
-    row = layout.row(align=True)
-    row.scale_y = 1.2
     for key, label, _name in BLEND_SOURCES:
         cell = row.row(align=True)
         cell.enabled = getattr(setup, key) is not None
@@ -264,16 +196,15 @@ def draw_blend_sources(layout, material):
         op.data_path, op.value = "window_manager.livemat_blend_source", key
     source = getattr(setup, wm.livemat_blend_source)
     if source is None:
-        hint = layout.row()
-        hint.enabled = False
         name = next(n for k, _l, n in BLEND_SOURCES if k == wm.livemat_blend_source)
-        hint.label(text=f"No {name} material. Pick one in the Blend tab", icon="INFO")
+        layout.label(text=f"No {name} material, pick one in the Blend tab", icon="INFO")
         return
+    gap(layout)
     draw_material(layout, source)  # edits reach the Blend material by themselves (blend/live.py)
 
 
 def draw_material(layout, material):
-    """The material inspector: preset, one card per slot, then normal settings."""
+    """The material inspector: preset, one dropdown per slot, then normal settings."""
     if material is None:
         layout.label(text="No active material", icon="INFO")
         return
@@ -298,100 +229,91 @@ def draw_material(layout, material):
 
     body = section(layout, "Textures", "textures")
     if body is not None:
+        if not items:
+            problem(body, "The texture picker needs a refresh").operator("livemat.refresh", text="Refresh")
         for slot in preset.slots:
             node = nodes.get(slot.id)
             image = node.image if node is not None else None
             # One dropdown per slot, named after it and its file; empty slots start closed.
             header, card = body.panel(f"livemat_slot_{slot.id}", default_closed=image is None)
             shown = bpy.path.basename(image.filepath) if image is not None and image.filepath else None
-            header.label(text=f"{slot.label}  ·  {shown}" if shown else slot.label, icon="IMAGE_DATA" if image else "IMAGE")
+            header.label(text=f"{slot.label}  ·  {shown}" if shown else slot.label)
             if card is not None:
                 draw_slot(card.column(), material, slot, node, items.get(slot.id), group_node)
-        if not items:
-            hint = body.row()
-            hint.enabled = False
-            hint.label(text="Press Refresh to enable the texture picker", icon="INFO")
-        end_section(body)
 
     if state is not None:
         body = section(layout, "Normals", "normals", closed=True)
-        if body is None:
-            return
-        row = body.split(factor=0.34)
-        row.label(text="Baked For")
-        row.prop(state, "tangents", text="")
-        hint = body.row()
-        hint.enabled = False
-        per_vertex = state.tangents in tangents.PER_VERTEX
-        hint.label(text="Per-vertex bitangent" if per_vertex else "Per-pixel bitangent", icon="INFO")
-        end_section(body)
+        if body is not None:
+            split(body).prop(state, "tangents", text="Baked For")
 
 
 def draw_slot(layout, material, slot, node, item, group_node):
     image = node.image if node is not None else None
-    split = layout.split(factor=0.34)
+    row = layout.split(factor=0.3)
 
-    thumb = split.column()
+    thumb = row.column()
     if item is not None:
         # Click the thumbnail to pick a texture, like Unity's object picker.
         thumb.template_icon_view(item, "texture", show_labels=True, scale=THUMB_SCALE, scale_popup=PICKER_SCALE)
     else:
         thumb.template_icon(icon_value=layout.icon(image) if image is not None else 0, scale=THUMB_SCALE)
 
-    info = split.column(align=True)
-    row = info.row(align=True)
-    row.label(text=slot.label)
-    op = row.operator("livemat.load_slot", text="", icon="FILEBROWSER", emboss=False)
+    info = row.column(align=True)
+    buttons = info.row(align=True)
+    buttons.alignment = "RIGHT"
+    op = buttons.operator("livemat.load_slot", text="", icon="FILEBROWSER", emboss=False)
     op.material, op.slot = material.name, slot.id
     if image is not None:
-        op = row.operator("livemat.clear_slot", text="", icon="X", emboss=False)
+        op = buttons.operator("livemat.clear_slot", text="", icon="X", emboss=False)
         op.material, op.slot = material.name, slot.id
-
     if image is not None and not image.filepath:
-        name = info.row()
-        name.enabled = False
-        name.label(text=image.name)  # generated or packed: the dropdown header only shows file names
+        info.label(text=image.name)  # generated or packed: the dropdown header only shows file names
 
+    def parameter(semantic):
+        """The (socket, label) of the slider a semantic has, if it's shown."""
+        for socket_name, label in SLOT_PARAMETERS.get(semantic, ()):
+            socket = group_node.inputs.get(socket_name) if group_node is not None else None
+            if socket is not None and not socket.is_linked:
+                return socket, label
+        return None, None
+
+    done = set()
     if not slot.semantic("RGB"):
-        # One channel: the slot name already says what it holds. Packed maps
-        # name each channel so you know which dropdown routes which value.
+        # One row per channel: what it holds, which texture channel feeds it, and its slider.
         single = len(slot.channels) == 1
         for channel, semantic in slot.channels:
-            row = info.row(align=True)
-            row.label(text="Active Channel" if single else SEMANTIC_NAMES[semantic])
+            socket, label = parameter(semantic)
+            row = labeled(layout, label if single and label else SEMANTIC_NAMES[semantic])
+            chip = row.row(align=True)
+            chip.ui_units_x = 2.4
             if item is not None:
-                sub = row.row(align=True)
-                sub.ui_units_x = 2.2
-                sub.prop(item, f"src_{channel}", text="", icon_only=True)
+                chip.prop(item, f"src_{channel}", text="", icon_only=True)
             else:
-                row.label(text="", icon_value=icons.get(f"channel_{channel.lower()}"))
+                chip.label(text="", icon_value=icons.get(f"channel_{channel.lower()}"))
+            if socket is not None:
+                row.prop(socket, "default_value", text="", slider=True)
+                done.add(socket.name)
 
     if group_node is None:
         return
-    col = layout.column(align=True)
+    col = split(layout)
     for semantic in slot.semantics:
         for socket_name, label in SLOT_PARAMETERS.get(semantic, ()):
             socket = group_node.inputs.get(socket_name)
-            if socket is None or socket.is_linked:
+            if socket is None or socket.is_linked or socket_name in done:
                 continue
             if socket_name == nodegroup.BASE_TINT:
-                # Same column as the slot name, label above the color field.
-                row = col.split(factor=0.34)
-                row.column()
-                tint = row.column(align=True)
-                tint.label(text=label)
-                tint.prop(socket, "default_value", text="")
+                col.prop(socket, "default_value", text=label)
                 state = getattr(material, "livemat", None)
                 if state is not None:
-                    tint.prop(state, "tint_mask")
+                    col.prop(state, "tint_mask")
             else:
                 col.prop(socket, "default_value", text=label, slider=True)
     if slot.id == "detail_normal" and image is not None:
         mapping = builder.detail_mapping(material)
         if mapping is not None:
-            row = col.row(align=True)
-            row.prop(mapping.inputs["Scale"], "default_value", index=0, text="Tiling X")
-            row.prop(mapping.inputs["Scale"], "default_value", index=1, text="Y")
+            col.prop(mapping.inputs["Scale"], "default_value", index=0, text="Tiling X")
+            col.prop(mapping.inputs["Scale"], "default_value", index=1, text="Y")
 
 
 class LIVEMAT_MT_switch_preset(bpy.types.Menu):
@@ -412,17 +334,28 @@ class LIVEMAT_MT_switch_preset(bpy.types.Menu):
             op.preset = preset.id
 
 
+def set_thumbnail(item, preset):
+    """icon_value of a set's base color texture (or its first file), like a layer thumbnail."""
+    files = {entry.slot: entry.path for entry in item.files}
+    slot = None
+    if preset is not None:
+        slot = preset.slot_for("base_color") or preset.slot_for("diffuse")
+    path = files.get(slot.id) if slot is not None else None
+    return thumbs.file_icon(path or next(iter(files.values()), None))
+
+
 class LIVEMAT_UL_sets(bpy.types.UIList):
-    def draw_item(self, _context, layout, _data, item, _icon, _active, _property):
+    """Texture sets like a layer stack: build tick, thumbnail, name, then the material it builds."""
+
+    def draw_item(self, _context, layout, data, item, _icon, _active, _property):
+        preset = registry.get(item.preset or data.scanned_preset)
         row = layout.row(align=True)
         row.prop(item, "include", text="")
-        row.label(text=item.name)
-        if item.material:
-            row.label(text=item.material.name, icon="MATERIAL")
-        else:
-            sub = row.row()
-            sub.enabled = False
-            sub.label(text="New", icon="ADD")
+        names = row.split(factor=0.5, align=True)
+        names.label(text=item.name, icon_value=set_thumbnail(item, preset))
+        target = names.row()
+        target.enabled = item.material is not None
+        target.label(text=item.material.name if item.material else "New material")
 
 
 # Panels

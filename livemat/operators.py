@@ -598,6 +598,43 @@ class LIVEMAT_OT_source_add(bpy.types.Operator):
         return {"FINISHED"}
 
 
+class LIVEMAT_OT_source_pick(bpy.types.Operator):
+    bl_idname = "livemat.source_pick"
+    bl_label = "Pick Folder"
+    bl_options = {"REGISTER", "UNDO"}
+
+    index: IntProperty(default=-1, options={"HIDDEN", "SKIP_SAVE"})  # -1: the main source
+    directory: StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})
+
+    @staticmethod
+    def _owner(props, index):
+        if index < 0:
+            return props
+        return props.sources[index] if index < len(props.sources) else None
+
+    @classmethod
+    def description(cls, context, properties):
+        owner = cls._owner(context.scene.livemat, properties.index)
+        folder = getattr(owner, "folder", "")
+        if not folder:
+            return "Pick the folder with the texture files"
+        return f"{bpy.path.abspath(folder)}. Click to pick another folder"
+
+    def invoke(self, context, _event):
+        owner = self._owner(context.scene.livemat, self.index)
+        if owner is not None and owner.folder:
+            self.directory = bpy.path.abspath(owner.folder)
+        context.window_manager.fileselect_add(self)
+        return {"RUNNING_MODAL"}
+
+    def execute(self, context):
+        owner = self._owner(context.scene.livemat, self.index)
+        if owner is None or not self.directory:
+            return {"CANCELLED"}
+        owner.folder = self.directory
+        return {"FINISHED"}
+
+
 class LIVEMAT_OT_source_remove(bpy.types.Operator):
     bl_idname = "livemat.source_remove"
     bl_label = "Remove Source"
@@ -667,6 +704,7 @@ _classes = (
     LIVEMAT_OT_refresh,
     LIVEMAT_OT_authoring_view,
     LIVEMAT_OT_source_add,
+    LIVEMAT_OT_source_pick,
     LIVEMAT_OT_source_remove,
     LIVEMAT_OT_list_scene_materials,
 )
