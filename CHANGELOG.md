@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Added
+- More than one source in Build: the **+** next to the folder adds another folder with its own preset, and Scan Folder lists the sets of all of them.
+- LiveMat materials the Texture Sets list doesn't show, like ones built by a script, are listed when a file opens with an empty list, or with **List Them**. Built materials match their set by the key they were built from, even when renamed.
+
+### Changed
+- Polygon Fill, the layer stack (add, remove, move, bake, paint) and the related options work in Edit Mode. Polygon Fill no longer runs in Object Mode.
+- Polygon Fill leaves Alt and Cmd mouse navigation, the wheel and every key to the keymap, ends only on Esc or a plain right click, and stops when Edit Mode ends. Maya-style keymaps keep orbiting and dollying while it's on.
+- Painting a Paint layer or a mask channel started in Edit Mode returns to Edit Mode when done.
+
+### Fixed
+- Layers added in Object Mode got no data of their own until something was written into them.
+
 ## [0.4.0] - 2026-11-30
 
 ### Added

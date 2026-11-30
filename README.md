@@ -10,7 +10,8 @@ Texture sets from Substance 3D Painter, Designer and game pipelines never come i
 
 ### Build
 
-- Scans a folder (and its subfolders if you want), groups textures into sets, matches them to materials by name and creates the rest.
+- Scans one or more folders (and their subfolders if you want), each with its own preset, groups textures into sets, matches them to materials by name and creates the rest.
+- Lists LiveMat materials already in the file, including ones built by scripts, by adding their folders as sources.
 - Nine built-in presets for Substance, Unity, Unreal and Rust pipelines.
 - Color spaces, channel unpacking, gloss to roughness, spec/gloss to metal/rough and DirectX to OpenGL normals, in one shared node group per preset.
 - UDIM tiles and resolution suffixes like `_2k` in file names.
@@ -29,7 +30,7 @@ Texture sets from Substance 3D Painter, Designer and game pipelines never come i
 - **Vertex Blend** keeps the mask in vertex colors, with a stack of Fill, Paint and Generator layers per channel, each with opacity and blend modes.
 - Paint layers use Blender's own vertex paint brushes: press **Paint**, white applies the layer's value and black removes it, and the material preview follows each stroke.
 - Generators bake Ambient Occlusion, Thickness and Curvature with Cycles, or Edge Wear from face angles.
-- A **Polygon Fill** tool like Painter's, plus Edit Mode tools to set, erase, randomize, select by edge angle and save selections.
+- Everything works in Edit Mode: a **Polygon Fill** tool like Painter's, the layer stack, and tools to set, erase, randomize, select by edge angle and save selections. Polygon Fill leaves Alt navigation and every shortcut to your keymap.
 - **Mask Blend** uses one packed RGBA texture and an optional macro normal on a chosen UV map, painted with Blender's brushes or baked from the vertex mask.
 - **Check FBX Export** round-trips the object through FBX to confirm the engine gets the same mask values.
 - **Export Mask Texture** saves the mask as 8-bit PNG or TGA for Rust, Unity HDRP LayeredLit, Unity Terrain, Unreal (packed or landscape layers) or Godot.
@@ -65,10 +66,10 @@ GitHub's automatic "Source code" archives are not installable add-ons. Use the `
 
 Open the sidebar (`N`) in the 3D Viewport or the Shader Editor and go to the **LiveMat** tab.
 
-1. In **Build**, pick the texture folder and a preset, then press **Scan Folder**.
+1. In **Build**, pick the texture folder and a preset, then press **Scan Folder**. The **+** next to the folder adds another folder with its own preset.
 2. Untick the sets you want to skip and press **Build Materials**.
 3. Tweak the active material in the **Material** panel, in the sidebar or under **Material Properties**.
-4. In **Blend**, pick **Vertex Blend** or **Mask Blend**, add a mask to the mesh, press **Create Blend Material** and paint.
+4. In **Blend**, pick **Vertex Blend** or **Mask Blend**, add a mask to the mesh, press **Create Blend Material** and paint. Vertex masks are filled in Edit Mode.
 
 **Templates** (your own presets) isn't available yet.
 
