@@ -113,9 +113,13 @@ def draw_source(layout, props):
     if body is None:
         return
     _draw_source_row(body, props, "ADD")
-    for index, source in enumerate(props.sources):
-        body.separator(factor=0.4)
-        _draw_source_row(body, source, "X", index)
+    if len(props.sources):
+        more = subsection(body, f"More Sources ({len(props.sources)})", "more_sources", "FILE_FOLDER", closed=True)
+        if more is not None:
+            for index, source in enumerate(props.sources):
+                if index:
+                    more.separator(factor=0.4)
+                _draw_source_row(more, source, "X", index)
 
     body.separator(factor=0.5)
     main_button(body).operator("livemat.scan", icon="VIEWZOOM")
