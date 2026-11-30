@@ -221,10 +221,53 @@ def draw_set(layout, props, index):
 # Material inspector
 
 
+BLEND_SOURCES = (("base", "Base", "Base"), ("layer_r", "R", "Red"), ("layer_g", "G", "Green"), ("layer_b", "B", "Blue"))
+
+
+def draw_blend_sources(layout, material):
+    """A Blend material has no textures of its own: pick one of its sources and inspect that."""
+    wm = bpy.context.window_manager
+    setup = material.livemat_blend_material
+    row = layout.row(align=True)
+    row.label(text=material.name, icon="NODE_MATERIAL")
+    hint = row.row()
+    hint.enabled = False
+    hint.label(text="Blend")
+    row = layout.row(align=True)
+    row.scale_y = 1.2
+    for key, label, _name in BLEND_SOURCES:
+        cell = row.row(align=True)
+        cell.enabled = getattr(setup, key) is not None
+        # prop_enum can't take custom icons: a button that sets the choice can.
+        icon = icons.get(f"channel_{label.lower()}") if key != "base" else 0
+        picked = wm.livemat_blend_source == key
+        if icon:
+            op = cell.operator("wm.context_set_enum", text=label, icon_value=icon, depress=picked)
+        else:
+            op = cell.operator("wm.context_set_enum", text=label, icon="SNAP_FACE", depress=picked)
+        op.data_path, op.value = "window_manager.livemat_blend_source", key
+    source = getattr(setup, wm.livemat_blend_source)
+    if source is None:
+        hint = layout.row()
+        hint.enabled = False
+        name = next(n for k, _l, n in BLEND_SOURCES if k == wm.livemat_blend_source)
+        hint.label(text=f"No {name} material. Pick one in the Blend tab", icon="INFO")
+        return
+    draw_material(layout, source)
+    # Blend materials copy their sources' nodes when built, so edits show after an update.
+    layout.separator(factor=0.5)
+    row = layout.row()
+    row.scale_y = 1.2
+    row.operator("livemat.blend_material_rebuild", text="Update Blend Material", icon="FILE_REFRESH")
+
+
 def draw_material(layout, material):
     """The material inspector: preset, one card per slot, then normal settings."""
     if material is None:
         layout.label(text="No active material", icon="INFO")
+        return
+    if material.get("livemat_is_blend"):
+        draw_blend_sources(layout, material)
         return
     preset = registry.get(material.get("livemat_preset", ""))
     if preset is None:
@@ -455,9 +498,15 @@ _register_classes, _unregister_classes = bpy.utils.register_classes_factory(
 def register():
     # Which tab is open is a view choice: on the window manager, so it isn't saved or undone.
     bpy.types.WindowManager.livemat_tab = bpy.props.EnumProperty(name="LiveMat Section", items=_tabs, default=0)
+    bpy.types.WindowManager.livemat_blend_source = bpy.props.EnumProperty(
+        name="Blend Source",
+        items=[(key, label, f"Show the {name} material's textures") for key, label, name in BLEND_SOURCES],
+        default="base",
+    )
     _register_classes()
 
 
 def unregister():
     _unregister_classes()
+    del bpy.types.WindowManager.livemat_blend_source
     del bpy.types.WindowManager.livemat_tab

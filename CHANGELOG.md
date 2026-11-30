@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows Keep
 - More than one source in Build: the **+** next to the folder adds another folder with its own preset, and Scan Folder lists the sets of all of them.
 - LiveMat materials the Texture Sets list doesn't show, like ones built by a script, are listed when a file opens with an empty list, or with **List Them**. They match the set whose texture files they use, whatever their name, and materials built from the same set get a row each.
 
+- The Material inspector shows a Blend material's sources: pick Base, R, G or B to edit its textures, then Update Blend Material.
+
 ### Changed
 - Polygon Fill, the layer stack (add, remove, move, bake, paint) and the related options work in Edit Mode. Polygon Fill no longer runs in Object Mode.
 - Polygon Fill leaves Alt and Cmd mouse navigation, the wheel and every key to the keymap, ends only on Esc or a plain right click, and stops when Edit Mode ends. Maya-style keymaps keep orbiting and dollying while it's on.
