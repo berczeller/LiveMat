@@ -14,6 +14,11 @@ instances:
 
 In Edit Mode, mesh attributes are stale and writes to them are lost when the
 mode ends, so all access goes through bmesh there.
+
+A layer exists while its attribute does. Edit Mode undo restores attributes
+but not the layer list, so removing a layer only deletes its attribute and
+keeps its settings: undoing the removal brings the attribute, and with it the
+layer, back. Undoing an addition removes the attribute and hides the layer.
 """
 
 import uuid
@@ -63,6 +68,18 @@ class _ObjectAccess:
         self.mesh = mesh
         self.count = len(mesh.loops)
 
+    def has_layer(self, name):
+        return name in self.mesh.attributes
+
+    def corners(self, polygons):
+        """Corner indices of these polygons, in the order read_layer returns corners."""
+        mesh = self.mesh
+        result = []
+        for index in polygons:
+            polygon = mesh.polygons[index]
+            result.extend(range(polygon.loop_start, polygon.loop_start + polygon.loop_total))
+        return result
+
     def ensure_layer(self, name):
         if name not in self.mesh.attributes:
             self.mesh.attributes.new(name, "FLOAT_VECTOR", "CORNER")
@@ -110,6 +127,21 @@ class _EditAccess:
         # the list is rebuilt after every new layer.
         self.loops = [loop for face in self.bm.faces for loop in face.loops]
         self.count = len(self.loops)
+
+    def has_layer(self, name):
+        return self.bm.loops.layers.float_vector.get(name) is not None
+
+    def corners(self, polygons):
+        """Corner indices of these faces, in the order read_layer returns corners."""
+        starts, start = [], 0
+        for face in self.bm.faces:
+            starts.append((start, len(face.loops)))
+            start += len(face.loops)
+        result = []
+        for index in polygons:
+            first, count = starts[index]
+            result.extend(range(first, first + count))
+        return result
 
     def ensure_layer(self, name):
         layers = self.bm.loops.layers.float_vector
@@ -170,7 +202,7 @@ def composite_mesh(mesh, bm=None):
         for index, channel in enumerate(CHANNELS):
             stack = []
             for layer in layers_of(state, channel):
-                if not layer.visible:
+                if not layer.visible or not acc.has_layer(layer_attribute(layer.uid)):
                     continue
                 stored = acc.read_layer(layer_attribute(layer.uid))
                 values, coverage = layer_values(layer, stored)
@@ -199,11 +231,41 @@ def layer_values(layer, stored):
     return stored[:, 0], stored[:, 1]
 
 
+def present(mesh):
+    """Names of the layer attributes the mesh has right now, in either mode."""
+    if mesh.is_editmode:
+        return {layer.name for layer in bmesh.from_edit_mesh(mesh).loops.layers.float_vector}
+    return {a.name for a in mesh.attributes if a.name.startswith(LAYER_PREFIX)}
+
+
+def is_live(layer, names):
+    """True while the layer's data exists. `names` comes from present()."""
+    return layer_attribute(layer.uid) in names
+
+
+def live_indices(mesh, channel):
+    """Indices of the channel's layers that exist, top first."""
+    names = present(mesh)
+    return [i for i, layer in enumerate(layers_of(mesh.livemat_blend, channel)) if is_live(layer, names)]
+
+
+def active_layer(mesh, channel=None):
+    """The active layer of a channel, or None when it has none (or the active one was undone)."""
+    state = mesh.livemat_blend
+    channel = channel or state.channel
+    layers = layers_of(state, channel)
+    index = getattr(state, f"active_{channel.lower()}")
+    if 0 <= index < len(layers) and is_live(layers[index], present(mesh)):
+        return layers[index]
+    return None
+
+
 def prune(mesh):
     """Remove hidden layer and selection attributes nothing refers to any more.
 
     Edit Mode undo restores mesh data but not the layer and selection lists,
     so an undone removal can leave data behind. Only runs in Object Mode.
+    Layers without data stay in the list: undo may still bring their data back.
     """
     state = mesh.livemat_blend
     wanted = {layer_attribute(layer.uid) for layer in all_layers(state)}
@@ -233,10 +295,14 @@ def ensure_layer(mesh, channel, name=None):
     state = mesh.livemat_blend
     layers = layers_of(state, channel)
     index_name = f"active_{channel.lower()}"
-    if not len(layers):
-        add_layer(mesh, channel, name or "Layer 1")
-    index = max(0, min(getattr(state, index_name), len(layers) - 1))
-    setattr(state, index_name, index)
+    live = live_indices(mesh, channel)
+    if not live:
+        add_layer(mesh, channel, name or f"Layer {len(layers) + 1}")
+        return layers[0]
+    index = getattr(state, index_name)
+    if index not in live:
+        index = live[0]
+        setattr(state, index_name, index)
     return layers[index]
 
 
@@ -244,25 +310,50 @@ def add_layer(mesh, channel, name=None, bm=None):
     """A new layer on top of `channel`. Returns it."""
     state = mesh.livemat_blend
     layers = layers_of(state, channel)
+    count = len(live_indices(mesh, channel))
     layer = layers.add()
-    layer.uid = new_uid()
-    layer.name = name or f"Layer {len(layers)}"
+    uid = layer.uid = new_uid()
+    layer.name = name or f"Layer {count + 1}"
+    # After the move `layer` points at another item: use the uid read before it.
     layers.move(len(layers) - 1, 0)  # top of the list is the top of the stack
     setattr(state, f"active_{channel.lower()}", 0)
     with access(mesh, bm) as acc:
-        acc.ensure_layer(layer_attribute(layer.uid))
+        acc.ensure_layer(layer_attribute(uid))
     return layers[0]
 
 
 def remove_layer(mesh, channel, index, bm=None):
+    """Delete a layer's data. Its settings stay so undo can bring it back (see the module notes)."""
     state = mesh.livemat_blend
     layers = layers_of(state, channel)
     if not 0 <= index < len(layers):
         return
     with access(mesh, bm) as acc:
         acc.remove_layer(layer_attribute(layers[index].uid))
-    layers.remove(index)
-    setattr(state, f"active_{channel.lower()}", max(0, min(index, len(layers) - 1)))
+    live = live_indices(mesh, channel)
+    below = [i for i in live if i > index]
+    above = [i for i in live if i < index]
+    target = below[0] if below else above[-1] if above else 0
+    setattr(state, f"active_{channel.lower()}", target)
+
+
+def move_layer(mesh, channel, direction):
+    """Move the active layer past its next live neighbour. Returns False when it's already at the end."""
+    state = mesh.livemat_blend
+    layers = layers_of(state, channel)
+    key = f"active_{channel.lower()}"
+    index = getattr(state, key)
+    live = live_indices(mesh, channel)
+    if index not in live:
+        return False
+    position = live.index(index)
+    other = position - 1 if direction == "UP" else position + 1
+    if not 0 <= other < len(live):
+        return False
+    target = live[other]
+    layers.move(index, target)
+    setattr(state, key, target)
+    return True
 
 
 def find_object(mesh):

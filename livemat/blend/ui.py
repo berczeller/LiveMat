@@ -29,6 +29,13 @@ def _blend_material(obj):
 
 
 class LIVEMAT_UL_blend_layers(bpy.types.UIList):
+    def filter_items(self, _context, state, property):
+        """Hide layers whose data an Edit Mode undo removed (see data.py). Order stays as stored."""
+        layers = getattr(state, property)
+        names = data.present(state.id_data)
+        flags = [self.bitflag_filter_item if data.is_live(layer, names) else 0 for layer in layers]
+        return flags, []
+
     def draw_item(self, _context, layout, _data, item, _icon, _active, _property):
         row = layout.row(align=True)
         row.prop(item, "visible", text="", emboss=False, icon="HIDE_OFF" if item.visible else "HIDE_ON")
@@ -249,10 +256,9 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     side.separator()
     side.operator("livemat.blend_layer_move", text="", icon="TRIA_UP").direction = "UP"
     side.operator("livemat.blend_layer_move", text="", icon="TRIA_DOWN").direction = "DOWN"
-    layers = data.layers_of(state, channel)
-    active = getattr(state, f"active_{channel.lower()}")
-    if 0 <= active < len(layers):
-        _draw_layer_settings(body, mesh, layers[active])
+    active = data.active_layer(mesh, channel)
+    if active is not None:
+        _draw_layer_settings(body, mesh, active)
     body.prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
     end_section(body)
 
@@ -266,9 +272,9 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     sub.label(text=f"{round(tool.value * 255)}")
     row = body.row(align=True)
     row.scale_y = 1.3
-    row.operator("livemat.blend_polygon_fill", icon="RESTRICT_SELECT_OFF")
-    row.popover("LIVEMAT_PT_blend_fill_options", text="", icon="PREFERENCES")
     if editing:
+        row.operator("livemat.blend_polygon_fill", icon="RESTRICT_SELECT_OFF")
+        row.popover("LIVEMAT_PT_blend_fill_options", text="", icon="PREFERENCES")
         row = body.row(align=True)
         row.operator("livemat.blend_fill", text="Set", icon="CHECKMARK").action = "SET"
         row.operator("livemat.blend_fill", text="Erase", icon="X").action = "ERASE"
@@ -277,7 +283,8 @@ def _draw_vertex(layout, context, mesh, section, end_section):
         row.operator("livemat.blend_fill", text="Randomize", icon="RNDCURVE").action = "RANDOMIZE"
         row.popover("LIVEMAT_PT_blend_random_options", text="", icon="PREFERENCES")
     else:
-        _hint(body, "More tools in Edit Mode", "EDITMODE_HLT")
+        row.active_default = True
+        row.operator("object.mode_set", text="Fill in Edit Mode", icon="EDITMODE_HLT").mode = "EDIT"
     end_section(body)
 
     if editing:

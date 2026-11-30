@@ -296,12 +296,79 @@ class ShellTest(BlendTestBase):
         self.assertFalse(hasattr(bpy.types, "LIVEMAT_PT_view3d_material"))
 
 
-class ReviewRegressionTest(BlendTestBase):
-    def test_layer_list_changes_need_object_mode(self):
+class EditModeLayersTest(BlendTestBase):
+    """The layer stack works in Edit Mode. A layer exists while its data does, so Edit Mode undo,
+    which restores mesh data but not the list, can't leave the two out of step."""
+
+    def edit_layer_data(self, uid, add):
+        bm = bmesh.from_edit_mesh(self.mesh)
+        name = data.layer_attribute(uid)
+        if add:
+            bm.loops.layers.float_vector.new(name)
+        else:
+            bm.loops.layers.float_vector.remove(bm.loops.layers.float_vector[name])
+
+    def test_add_remove_and_move_in_edit_mode(self):
         self.edit_select_faces([0])
-        self.assertFalse(bpy.ops.livemat.blend_layer_add.poll())
+        self.assertEqual(bpy.ops.livemat.blend_layer_add(), {"FINISHED"})
+        self.assertEqual(bpy.ops.livemat.blend_layer_add(), {"FINISHED"})
+        top, below = self.mesh.livemat_blend.layers_r[0], self.mesh.livemat_blend.layers_r[1]
+        top_uid, below_uid = top.uid, below.uid
+        self.assertEqual(data.live_indices(self.mesh, "R"), [0, 1])
+        self.assertEqual(bpy.ops.livemat.blend_layer_move(direction="DOWN"), {"FINISHED"})
+        self.assertEqual(self.mesh.livemat_blend.layers_r[1].uid, top_uid)
+        self.assertEqual(bpy.ops.livemat.blend_layer_remove(), {"FINISHED"})
+        self.assertEqual([self.mesh.livemat_blend.layers_r[i].uid for i in data.live_indices(self.mesh, "R")], [below_uid])
         self.leave_edit()
-        self.assertTrue(bpy.ops.livemat.blend_layer_add.poll())
+        self.assertEqual([self.mesh.livemat_blend.layers_r[i].uid for i in data.live_indices(self.mesh, "R")], [below_uid])
+
+    def test_undone_removal_brings_the_layer_back_with_its_settings(self):
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_layer_add()
+        layer = self.mesh.livemat_blend.layers_r[0]
+        layer.opacity = 0.25
+        uid = layer.uid
+        bpy.ops.livemat.blend_layer_remove()
+        self.assertIsNone(data.active_layer(self.mesh))
+        self.edit_layer_data(uid, add=True)  # what Edit Mode undo does: the data comes back, the list is untouched
+        self.assertEqual(data.live_indices(self.mesh, "R"), [0])
+        self.assertAlmostEqual(self.mesh.livemat_blend.layers_r[0].opacity, 0.25)
+
+    def test_undone_addition_hides_the_layer(self):
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_layer_add()
+        uid = self.mesh.livemat_blend.layers_r[0].uid
+        self.edit_layer_data(uid, add=False)  # Edit Mode undo of the addition
+        self.assertEqual(data.live_indices(self.mesh, "R"), [])
+        bpy.ops.livemat.blend_fill(action="SET")  # a fill makes a fresh layer instead of writing into the undone one
+        live = data.live_indices(self.mesh, "R")
+        self.assertEqual(len(live), 1)
+        self.assertNotEqual(self.mesh.livemat_blend.layers_r[live[0]].uid, uid)
+
+    def test_bake_from_edit_mode_comes_back(self):
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_layer_add(kind="GENERATOR", generator="EDGES")
+        self.assertEqual(bpy.ops.livemat.blend_bake(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+        self.leave_edit()
+        self.assertTrue(np.all(final_values(self.mesh) == 255))
+
+    def test_paint_from_edit_mode_returns_to_edit_mode(self):
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_layer_add(kind="PAINT")
+        self.assertEqual(bpy.ops.livemat.blend_paint(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "PAINT_VERTEX")
+        self.assertEqual(self.mesh.color_attributes.active_color_name, data.PAINT)
+        self.assertEqual(bpy.ops.livemat.blend_paint_done(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+
+
+class ReviewRegressionTest(BlendTestBase):
+    def test_new_layers_get_their_own_data(self):
+        bpy.ops.livemat.blend_layer_add()
+        bpy.ops.livemat.blend_layer_add()
+        uids = [layer.uid for layer in self.mesh.livemat_blend.layers_r]
+        self.assertEqual(data.present(self.mesh), {data.layer_attribute(uid) for uid in uids})
 
     def test_channel_view_follows_the_picked_channel(self):
         self.edit_select_faces([0])
@@ -518,6 +585,55 @@ class PolygonFillTest(BlendTestBase):
         self.assertTrue(all(values[i] == 128 for i in self.corners_of_face(0)))
         fill_tool.apply(self.mesh, {0}, 0.5, clear=True)
         self.assertEqual(int(final_values(self.mesh).sum()), 0)
+
+    def test_works_in_edit_mode_only(self):
+        from livemat.blend import fill_tool
+
+        self.edit_select_faces([])
+        fill_tool.apply(self.mesh, {3}, 1.0)  # Edit Mode writes go through bmesh
+        self.leave_edit()
+        values = final_values(self.mesh)
+        self.assertTrue(all(values[i] == 255 for i in self.corners_of_face(3)))
+        self.assertEqual(int(np.count_nonzero(values)), len(self.corners_of_face(3)))
+        # The operator needs Edit Mode and a 3D Viewport; there's none headless, so both checks fail here.
+        self.assertFalse(fill_tool.LIVEMAT_OT_blend_polygon_fill.poll(bpy.context))
+
+    def test_hidden_faces_cant_be_picked(self):
+        from mathutils import Vector
+
+        self.edit_select_faces([])
+        bm = bmesh.from_edit_mesh(self.mesh)
+        bm.faces.ensure_lookup_table()
+        top = max(bm.faces, key=lambda f: f.normal.z).index
+        bm.faces[top].hide_set(True)
+        bmesh.update_edit_mesh(self.mesh)
+        picker = self.picker()
+        index = picker.ray(Vector((0.2, 0.1, 5.0)), Vector((0.0, 0.0, -1.0)))
+        self.assertNotEqual(index, top)  # the ray goes through to the bottom face
+        self.assertNotIn(top, picker.expand([index], "MESH"))
+
+    def test_controls_leave_the_keymap_alone(self):
+        from types import SimpleNamespace
+
+        from livemat.blend import fill_tool
+
+        def event(kind, value="PRESS", **mods):
+            flags = {name: mods.get(name, False) for name in ("alt", "ctrl", "shift", "oskey")}
+            return SimpleNamespace(type=kind, value=value, **flags)
+
+        # Maya-style navigation (Alt + mouse buttons) and the wheel belong to the keymap.
+        for kind in ("LEFTMOUSE", "RIGHTMOUSE"):
+            self.assertTrue(fill_tool.is_navigation(event(kind, alt=True)))
+        self.assertTrue(fill_tool.is_navigation(event("MIDDLEMOUSE")))
+        self.assertTrue(fill_tool.is_navigation(event("WHEELUPMOUSE")))
+        self.assertFalse(fill_tool.is_navigation(event("LEFTMOUSE")))
+        self.assertFalse(fill_tool.is_navigation(event("LEFTMOUSE", ctrl=True)))  # Ctrl+click clears
+        # Only Esc and a plain right click end the tool: Alt+right drag dollies instead.
+        self.assertTrue(fill_tool.is_finish(event("ESC")))
+        self.assertTrue(fill_tool.is_finish(event("RIGHTMOUSE")))
+        self.assertFalse(fill_tool.is_finish(event("RIGHTMOUSE", alt=True)))
+        self.assertFalse(fill_tool.is_finish(event("RIGHTMOUSE", shift=True)))
+        self.assertFalse(fill_tool.is_finish(event("SPACE")))
 
 
 class BlendMaterialTest(BlendTestBase):
@@ -736,6 +852,17 @@ class PixelMaskTest(BlendMaterialTest):
         self.assertAlmostEqual(r, 0.25, places=2)
         self.assertAlmostEqual(g, 1.0, places=2)
         self.assertAlmostEqual(a, 1.0, places=2)
+
+    def test_mask_painting_from_edit_mode_returns_there(self):
+        blend = self.make_blend()
+        bpy.ops.object.mode_set(mode="EDIT")
+        self.assertEqual(bpy.ops.livemat.blend_mask_paint(channel="R"), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "PAINT_TEXTURE")
+        self.assertEqual(bpy.ops.livemat.blend_mask_done(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+        self.assertEqual(blend.livemat_blend_material.painting, "")
+        self.assertEqual(bpy.ops.livemat.blend_mask_from_vertex(), {"FINISHED"})  # bakes from Edit Mode too
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
 
     def test_mode_switch(self):
         tool = bpy.context.scene.livemat_blend_tool

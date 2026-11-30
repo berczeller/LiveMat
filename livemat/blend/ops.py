@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Tom Berczeller
 
+from contextlib import contextmanager
+
 import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
@@ -11,6 +13,19 @@ from . import data, export, fill, generators, paint, props, selection
 def _mesh(context):
     obj = context.object
     return obj.data if obj is not None and obj.type == "MESH" and obj.data.library is None else None
+
+
+@contextmanager
+def object_mode(context):
+    """Run Object Mode only work (Cycles bakes, FBX checks) from Edit Mode, and come back."""
+    editing = context.mode == "EDIT_MESH"
+    if editing:
+        bpy.ops.object.mode_set(mode="OBJECT")
+    try:
+        yield
+    finally:
+        if editing and context.object is not None:
+            bpy.ops.object.mode_set(mode="EDIT")
 
 
 class _MeshOperator:
@@ -163,12 +178,12 @@ class LIVEMAT_OT_blend_set_combine(_EditOperator, bpy.types.Operator):
 
 
 class _LayerOperator(_MeshOperator):
-    """Layer list changes stay in Object Mode, where undo covers the list and the data together."""
+    """Layer list changes, in Edit Mode or Object Mode. See data.py for how undo stays consistent."""
 
     @classmethod
     def poll(cls, context):
-        if _mesh(context) is None or context.mode != "OBJECT":
-            cls.poll_message_set("Switch to Object Mode to change the layer list")
+        if _mesh(context) is None or context.mode not in {"OBJECT", "EDIT_MESH"}:
+            cls.poll_message_set("Works in Edit Mode or Object Mode")
             return False
         return True
 
@@ -223,11 +238,7 @@ class LIVEMAT_MT_blend_add_layer(bpy.types.Menu):
             op.generator = key
 
 
-def _active_layer(mesh):
-    state = mesh.livemat_blend
-    layers = data.layers_of(state, state.channel)
-    index = getattr(state, f"active_{state.channel.lower()}")
-    return layers[index] if 0 <= index < len(layers) else None
+_active_layer = data.active_layer
 
 
 class LIVEMAT_OT_blend_paint(_MeshOperator, bpy.types.Operator):
@@ -238,7 +249,7 @@ class LIVEMAT_OT_blend_paint(_MeshOperator, bpy.types.Operator):
     @classmethod
     def poll(cls, context):
         mesh = _mesh(context)
-        if mesh is None or context.mode not in {"OBJECT", "PAINT_VERTEX"}:
+        if mesh is None or context.mode not in {"OBJECT", "EDIT_MESH", "PAINT_VERTEX"}:
             return False
         layer = _active_layer(mesh)
         return layer is not None and layer.kind == "PAINT" and not mesh.livemat_blend.painting
@@ -251,7 +262,7 @@ class LIVEMAT_OT_blend_paint(_MeshOperator, bpy.types.Operator):
 class LIVEMAT_OT_blend_paint_done(_MeshOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_paint_done"
     bl_label = "Done"
-    bl_description = "Keep the strokes and go back to Object Mode"
+    bl_description = "Keep the strokes and go back to the mode you painted from"
 
     @classmethod
     def poll(cls, context):
@@ -260,9 +271,12 @@ class LIVEMAT_OT_blend_paint_done(_MeshOperator, bpy.types.Operator):
 
     def execute(self, context):
         mesh = _mesh(context)
+        back = paint.return_mode(mesh)
         if context.mode == "PAINT_VERTEX":
             bpy.ops.object.mode_set(mode="OBJECT")
         paint.finish(mesh)
+        if back == "EDIT_MESH" and context.mode != "EDIT_MESH":
+            bpy.ops.object.mode_set(mode="EDIT")
         return {"FINISHED"}
 
 
@@ -280,12 +294,15 @@ class LIVEMAT_OT_blend_bake(_LayerOperator, bpy.types.Operator):
 
     def execute(self, context):
         layer = _active_layer(_mesh(context))
+        uid = layer.uid
         try:
-            low, high = generators.bake(context, context.object, layer)
+            with object_mode(context):
+                low, high = generators.bake(context, context.object, layer)
         except generators.BakeError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        self.report({"INFO"}, f"Baked {layer.name}: raw values from {low:.3f} to {high:.3f}")
+        name = next((l.name for l in data.all_layers(_mesh(context).livemat_blend) if l.uid == uid), "the layer")
+        self.report({"INFO"}, f"Baked {name}: raw values from {low:.3f} to {high:.3f}")
         return {"FINISHED"}
 
 
@@ -297,6 +314,8 @@ class LIVEMAT_OT_blend_layer_remove(_LayerOperator, bpy.types.Operator):
     def execute(self, context):
         mesh = _mesh(context)
         state = mesh.livemat_blend
+        if _active_layer(mesh) is None:
+            return {"CANCELLED"}
         data.remove_layer(mesh, state.channel, getattr(state, f"active_{state.channel.lower()}"))
         data.composite_mesh(mesh)
         return {"FINISHED"}
@@ -311,15 +330,8 @@ class LIVEMAT_OT_blend_layer_move(_LayerOperator, bpy.types.Operator):
 
     def execute(self, context):
         mesh = _mesh(context)
-        state = mesh.livemat_blend
-        layers = data.layers_of(state, state.channel)
-        key = f"active_{state.channel.lower()}"
-        index = getattr(state, key)
-        target = index - 1 if self.direction == "UP" else index + 1
-        if not (0 <= index < len(layers) and 0 <= target < len(layers)):
+        if not data.move_layer(mesh, mesh.livemat_blend.channel, self.direction):
             return {"CANCELLED"}
-        layers.move(index, target)
-        setattr(state, key, target)
         data.composite_mesh(mesh)
         return {"FINISHED"}
 
@@ -477,9 +489,7 @@ class LIVEMAT_OT_blend_mode(bpy.types.Operator):
             if setup.painting:
                 from . import texture
 
-                if context.mode == "PAINT_TEXTURE":
-                    bpy.ops.object.mode_set(mode="OBJECT")
-                texture.paint_finish(material)
+                texture.leave_painting(context, material)
             setup.mask_source = self.mode
         return {"FINISHED"}
 
@@ -529,7 +539,7 @@ class LIVEMAT_OT_blend_mask_paint(_MaskOperator, bpy.types.Operator):
 class LIVEMAT_OT_blend_mask_done(_MaskOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_mask_done"
     bl_label = "Done"
-    bl_description = "Write the painted channel into the packed mask and go back to Object Mode"
+    bl_description = "Write the painted channel into the packed mask and go back to the mode you painted from"
 
     @classmethod
     def poll(cls, context):
@@ -539,9 +549,7 @@ class LIVEMAT_OT_blend_mask_done(_MaskOperator, bpy.types.Operator):
     def execute(self, context):
         from . import texture
 
-        if context.mode == "PAINT_TEXTURE":
-            bpy.ops.object.mode_set(mode="OBJECT")
-        texture.paint_finish(_blend_material(context))
+        texture.leave_painting(context, _blend_material(context))
         return {"FINISHED"}
 
 
@@ -555,7 +563,8 @@ class LIVEMAT_OT_blend_mask_from_vertex(_MaskOperator, bpy.types.Operator):
 
         material = _blend_material(context)
         try:
-            texture.from_vertex(context, material, context.object)
+            with object_mode(context):
+                texture.from_vertex(context, material, context.object)
         except (generators.BakeError, TypeError, RuntimeError) as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
@@ -594,7 +603,8 @@ class LIVEMAT_OT_blend_mask_export(_MaskOperator, bpy.types.Operator):
         setup = material.livemat_blend_material
         try:
             if setup.mask_source == "VERTEX":
-                rgba = texture.bake_vertex(context, material, context.object)  # leaves any packed mask alone
+                with object_mode(context):
+                    rgba = texture.bake_vertex(context, material, context.object)  # leaves any packed mask alone
             elif setup.mask_image is not None:
                 rgba = texture.read_rgba(setup.mask_image)
             else:
@@ -618,10 +628,8 @@ class LIVEMAT_OT_blend_move_first(_MeshOperator, bpy.types.Operator):
     bl_description = "Reorder the color attributes so the Blend mask is exported first. Their data is kept"
 
     def execute(self, context):
-        if context.mode != "OBJECT":
-            self.report({"WARNING"}, "Switch to Object Mode first")
-            return {"CANCELLED"}
-        moved = export.move_first(_mesh(context))
+        with object_mode(context):
+            moved = export.move_first(_mesh(context))
         self.report({"INFO"}, f"Moved {len(moved)} color attributes after the mask" if moved else "The mask was already first")
         return {"FINISHED"}
 
@@ -633,10 +641,8 @@ class LIVEMAT_OT_blend_check(_MeshOperator, bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     def execute(self, context):
-        if context.mode != "OBJECT":
-            self.report({"WARNING"}, "Switch to Object Mode first")
-            return {"CANCELLED"}
-        passed, message = export.round_trip(context, context.object)
+        with object_mode(context):
+            passed, message = export.round_trip(context, context.object)
         self.report({"INFO"} if passed else {"WARNING"}, message)
         return {"FINISHED"}
 

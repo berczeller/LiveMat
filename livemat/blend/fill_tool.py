@@ -6,6 +6,11 @@
 The geometry functions (picking, rectangles, islands, writing) don't depend
 on the viewport and are tested on their own. The modal operator only turns
 mouse events into calls to them and draws the hover highlight.
+
+The tool runs in Edit Mode and only takes plain left clicks, Esc and a plain
+right click. Everything else goes on to Blender and the user's keymap, so
+Alt navigation (Maya-style keymaps, Emulate 3 Button Mouse), view keys and
+shortcuts keep working while it's on.
 """
 
 import bmesh
@@ -22,27 +27,46 @@ from . import data
 DRAG = 6  # pixels the mouse moves before a click becomes a rectangle
 
 
+def _bmesh(mesh):
+    """(bmesh, owned): the edit mesh in Edit Mode, else a copy that the caller frees."""
+    if mesh.is_editmode:
+        return bmesh.from_edit_mesh(mesh), False
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    return bm, True
+
+
 class Picker:
-    """World-space ray picking and island lookups for one object's mesh (modifiers ignored)."""
+    """World-space ray picking and island lookups for one object's mesh (modifiers ignored).
+
+    Faces hidden in Edit Mode can't be picked or filled.
+    """
 
     def __init__(self, obj):
-        mesh = obj.data
         matrix = obj.matrix_world
         self.obj = obj
-        self.verts = [matrix @ v.co for v in mesh.vertices]
-        self.polygons = [tuple(p.vertices) for p in mesh.polygons]
-        self.centers = [matrix @ p.center for p in mesh.polygons]
-        self.tree = BVHTree.FromPolygons(self.verts, self.polygons)
-        mesh.calc_loop_triangles()
-        self.triangles = {}
-        for tri in mesh.loop_triangles:
-            self.triangles.setdefault(tri.polygon_index, []).append(tuple(tri.vertices))
-        self.mesh_islands, self.uv_islands = islands(mesh)
+        bm, owned = _bmesh(obj.data)
+        try:
+            bm.verts.index_update()
+            bm.faces.index_update()
+            self.verts = [matrix @ v.co for v in bm.verts]
+            self.polygons = [tuple(v.index for v in f.verts) for f in bm.faces]
+            self.centers = [matrix @ f.calc_center_median() for f in bm.faces]
+            self.hidden = {f.index for f in bm.faces if f.hide}
+            self.shown = [i for i in range(len(self.polygons)) if i not in self.hidden]
+            self.tree = BVHTree.FromPolygons(self.verts, [self.polygons[i] for i in self.shown])
+            self.triangles = {}
+            for tri in bm.calc_loop_triangles():
+                self.triangles.setdefault(tri[0].face.index, []).append(tuple(loop.vert.index for loop in tri))
+            self.mesh_islands, self.uv_islands = _islands(bm)
+        finally:
+            if owned:
+                bm.free()
 
     def ray(self, origin, direction):
-        """Index of the first polygon a ray hits, or None."""
+        """Index of the first shown polygon a ray hits, or None."""
         _location, _normal, index, _distance = self.tree.ray_cast(origin, direction)
-        return index
+        return None if index is None else self.shown[index]
 
     def visible(self, origin, index, ortho_direction=None):
         """True when nothing hides polygon `index`'s center from the viewer."""
@@ -62,46 +86,51 @@ class Picker:
             return set(indices)
         table = self.mesh_islands if mode == "MESH" else self.uv_islands
         wanted = {table[i] for i in indices}
-        return {i for i, island in enumerate(table) if island in wanted}
+        return {i for i, island in enumerate(table) if island in wanted and i not in self.hidden}
 
 
 def islands(mesh):
     """(island per polygon through shared edges, island per polygon through shared UV edges)."""
-    bm = bmesh.new()
+    bm, owned = _bmesh(mesh)
     try:
-        bm.from_mesh(mesh)
-        bm.faces.index_update()
-        uv = bm.loops.layers.uv.active
-
-        def flood(connected):
-            island = [-1] * len(bm.faces)
-            number = 0
-            for start in bm.faces:
-                if island[start.index] >= 0:
-                    continue
-                stack = [start]
-                island[start.index] = number
-                while stack:
-                    face = stack.pop()
-                    for loop in face.loops:
-                        for other in loop.edge.link_loops:
-                            if other.face is not face and island[other.face.index] < 0 and connected(loop, other):
-                                island[other.face.index] = number
-                                stack.append(other.face)
-                number += 1
-            return island
-
-        def same_uv(loop, other):
-            if uv is None:
-                return True
-            # Across a shared edge the two faces run in opposite directions: compare crosswise.
-            a1, a2 = loop[uv].uv, loop.link_loop_next[uv].uv
-            b1, b2 = other[uv].uv, other.link_loop_next[uv].uv
-            return (a1 - b2).length < 1e-5 and (a2 - b1).length < 1e-5 or (a1 - b1).length < 1e-5 and (a2 - b2).length < 1e-5
-
-        return flood(lambda _a, _b: True), flood(same_uv)
+        return _islands(bm)
     finally:
-        bm.free()
+        if owned:
+            bm.free()
+
+
+def _islands(bm):
+    """Islands of a bmesh: see islands()."""
+    bm.faces.index_update()
+    uv = bm.loops.layers.uv.active
+
+    def flood(connected):
+        island = [-1] * len(bm.faces)
+        number = 0
+        for start in bm.faces:
+            if island[start.index] >= 0:
+                continue
+            stack = [start]
+            island[start.index] = number
+            while stack:
+                face = stack.pop()
+                for loop in face.loops:
+                    for other in loop.edge.link_loops:
+                        if other.face is not face and island[other.face.index] < 0 and connected(loop, other):
+                            island[other.face.index] = number
+                            stack.append(other.face)
+            number += 1
+        return island
+
+    def same_uv(loop, other):
+        if uv is None:
+            return True
+        # Across a shared edge the two faces run in opposite directions: compare crosswise.
+        a1, a2 = loop[uv].uv, loop.link_loop_next[uv].uv
+        b1, b2 = other[uv].uv, other.link_loop_next[uv].uv
+        return (a1 - b2).length < 1e-5 and (a2 - b1).length < 1e-5 or (a1 - b1).length < 1e-5 and (a2 - b2).length < 1e-5
+
+    return flood(lambda _a, _b: True), flood(same_uv)
 
 
 def in_rectangle(points, rect):
@@ -120,6 +149,7 @@ def polygons_in_rectangle(picker, project, rect, hit_test, visible_only, view_or
         for index, polygon in enumerate(picker.polygons):
             if index not in chosen and any(inside[v] for v in polygon):
                 chosen.add(index)
+    chosen -= picker.hidden
     if visible_only:
         chosen = {i for i in chosen if picker.visible(view_origin, i, ortho_direction)}
     return chosen
@@ -131,14 +161,11 @@ def apply(mesh, polygons, value, clear=False):
     layer = data.ensure_layer(mesh, state.channel)
     if layer.kind != "FILL":
         raise ValueError(f"{layer.name} is a {layer.kind.title()} layer. Pick or add a Fill layer")
-    corners = []
-    for index in polygons:
-        polygon = mesh.polygons[index]
-        corners.extend(range(polygon.loop_start, polygon.loop_start + polygon.loop_total))
-    if not corners:
+    if not polygons:
         return 0
     name = data.layer_attribute(layer.uid)
     with data.access(mesh) as acc:
+        corners = acc.corners(polygons)
         stored = acc.read_layer(name)
         index = np.asarray(corners, dtype=np.int64)
         stored[index, 0] = 0.0 if clear else value
@@ -152,6 +179,24 @@ def apply(mesh, polygons, value, clear=False):
 
 _HIGHLIGHT = (1.0, 0.56, 0.64, 0.45)  # the pastel pink used across LiveMat
 _RECT = (1.0, 1.0, 1.0, 0.8)
+_NAVIGATION = {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TRACKPADPAN", "TRACKPADZOOM", "MOUSEROTATE", "MOUSESMARTZOOM"}
+
+
+def is_navigation(event):
+    """Events the tool leaves to the keymap: mouse navigation, Alt or Cmd + mouse (Maya-style
+    keymaps, Emulate 3 Button Mouse) and NDOF devices."""
+    if event.type in _NAVIGATION or event.type.startswith("NDOF"):
+        return True
+    return event.type in {"LEFTMOUSE", "RIGHTMOUSE"} and (event.alt or event.oskey)
+
+
+def is_finish(event):
+    """Esc, or a right click without modifiers."""
+    if event.value != "PRESS":
+        return False
+    if event.type == "ESC":
+        return True
+    return event.type == "RIGHTMOUSE" and not (event.alt or event.ctrl or event.shift or event.oskey)
 
 
 class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
@@ -159,17 +204,18 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
     bl_label = "Polygon Fill"
     bl_description = (
         "Click a polygon or drag a rectangle in the viewport to fill the active channel. Ctrl clears. "
-        "Esc or right-click to finish"
+        "Esc or right-click to finish. Navigation and shortcuts keep working"
     )
     bl_options = {"REGISTER"}
 
     @classmethod
     def poll(cls, context):
         obj = context.object
-        if obj is None or obj.type != "MESH" or context.mode != "OBJECT" or context.area is None or context.area.type != "VIEW_3D":
-            cls.poll_message_set("Works on a mesh in Object Mode, in the 3D Viewport")
+        if obj is None or obj.type != "MESH" or context.mode != "EDIT_MESH" or context.area is None or context.area.type != "VIEW_3D":
+            cls.poll_message_set("Works on a mesh in Edit Mode, in the 3D Viewport")
             return False
-        return data.FINAL in obj.data.color_attributes
+        mesh = obj.data
+        return data.FINAL in mesh.color_attributes or bmesh.from_edit_mesh(mesh).loops.layers.color.get(data.FINAL) is not None
 
     def invoke(self, context, _event):
         # The button lives in the sidebar: work in the viewport's own region, not the panel's.
@@ -180,7 +226,16 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
             self.report({"WARNING"}, "Start Polygon Fill from a 3D Viewport")
             return {"CANCELLED"}
         self.obj = context.object
+        # Make the layer now, as its own undo step, so the first fill doesn't create it mid-stroke.
+        try:
+            layer = data.ensure_layer(self.obj.data, self.obj.data.livemat_blend.channel)
+        except ReferenceError:
+            return {"CANCELLED"}
+        if layer.kind != "FILL":
+            self.report({"WARNING"}, f"{layer.name} is a {layer.kind.title()} layer. Pick or add a Fill layer")
+            return {"CANCELLED"}
         self.picker = Picker(self.obj)
+        self.stale = False
         self.hover = set()
         self.press = None
         self.mouse = None
@@ -197,7 +252,7 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
         channel = self.obj.data.livemat_blend.channel
         self.area.header_text_set(
             f"Polygon Fill {channel} = {tool.value:.2f}, by {tool.fill_mode.replace('_', ' ').title()}: "
-            "click or drag to fill, Ctrl clears, Esc or right-click to finish"
+            "click or drag to fill, Ctrl+click clears, Esc or right-click to finish"
         )
 
     def _finish(self):
@@ -268,24 +323,29 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
             raise
 
     def _modal(self, context, event):
-        if event.type in {"ESC", "RIGHTMOUSE"} and event.value == "PRESS":
+        # Left Edit Mode (Tab, a mode pie) or switched objects: the tool is done.
+        if context.mode != "EDIT_MESH" or context.object is not self.obj:
             self._finish()
             return {"FINISHED"}
+        if is_finish(event):
+            self._finish()
+            return {"FINISHED"}
+        if is_navigation(event):
+            self.stale = True  # the view may move; positions are rechecked on the next hover
+            return {"PASS_THROUGH"}
         coord = self._local(event)
-        if coord is None and self.press is None:
-            self.hover = set()
-            self.area.tag_redraw()
-            return {"PASS_THROUGH"}  # outside the viewport: the panel and menus keep working
-        if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE", "TRACKPADPAN", "TRACKPADZOOM"} or event.type.startswith("NDOF"):
-            return {"PASS_THROUGH"}  # keep orbiting and zooming
         if event.type == "MOUSEMOVE":
+            if self.stale and self.press is None:
+                self.picker = Picker(self.obj)  # a shortcut may have changed the mesh meanwhile
+                self.stale = False
             if coord is not None:
                 self.mouse = coord
-            if self.press is None and coord is not None:
-                self.hover = self._under(context, coord)
+            self.hover = self._under(context, coord) if self.press is None and coord is not None else set()
             self.area.tag_redraw()
-            return {"RUNNING_MODAL"}
+            return {"PASS_THROUGH"}
         if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            if coord is None:
+                return {"PASS_THROUGH"}  # outside the viewport: the panel and menus keep working
             self.press = coord
             self.mouse = coord
             return {"RUNNING_MODAL"}
@@ -300,7 +360,9 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
             self._status(context)
             self.area.tag_redraw()
             return {"RUNNING_MODAL"}
-        return {"PASS_THROUGH"} if event.type in {"TIMER", "TIMER_REPORT"} else {"RUNNING_MODAL"}
+        if event.value == "PRESS" and event.type not in {"TIMER", "TIMER_REPORT"}:
+            self.stale = True  # a shortcut (undo, a transform) may change the mesh
+        return {"PASS_THROUGH"}  # keys and everything else belong to the user's keymap
 
     def _draw_highlight(self):
         if not self.hover or self.press is not None:

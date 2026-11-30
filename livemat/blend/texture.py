@@ -19,6 +19,8 @@ from .material import PAINT_IMAGE, build
 
 MASK_PREFIX = "LiveMat Mask "  # + material name
 
+_return_modes = {}  # material name -> the mode painting started from, session only
+
 EXPORT_PRESETS = (
     ("RUST", "Rust Packed Mask", "RGBA: R, G, B layer masks, A ambient occlusion", 0),
     ("UNITY_HDRP", "Unity HDRP LayeredLit", "Layer Mask: R, G, B drive layers 1 to 3, A the main layer (full)", 1),
@@ -80,6 +82,8 @@ def write_rgba(image, rgba):
 def paint_start(context, material, channel):
     """Paint `channel` of the packed mask: copy it into a grayscale image and open Texture Paint on it."""
     setup = material.livemat_blend_material
+    if not setup.painting:
+        _return_modes[material.name] = context.mode
     image = packed_image(material, create=True)
     if setup.painting:
         paint_finish(material)
@@ -123,6 +127,16 @@ def paint_finish(material):
         bpy.data.images.remove(paint)
     setup["painting"] = ""
     build(material)
+
+
+def leave_painting(context, material):
+    """Finish painting and go back to the mode painting started from (Object or Edit Mode)."""
+    back = _return_modes.pop(material.name, "OBJECT")
+    if context.mode == "PAINT_TEXTURE":
+        bpy.ops.object.mode_set(mode="OBJECT")
+    paint_finish(material)
+    if back == "EDIT_MESH" and context.mode != "EDIT_MESH":
+        bpy.ops.object.mode_set(mode="EDIT")
 
 
 # Vertex Blend -> Mask Blend

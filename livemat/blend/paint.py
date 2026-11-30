@@ -21,6 +21,11 @@ from . import data
 DELAY = 0.1  # seconds after a stroke before the mask is recomposited
 
 _last = {}  # mesh name -> checksum of the strokes last copied, to skip our own updates
+_return_modes = {}  # mesh name -> the mode painting started from, session only
+
+
+def return_mode(mesh):
+    return _return_modes.pop(mesh.name, "OBJECT")
 
 
 def painting_layer(mesh):
@@ -43,10 +48,11 @@ def start(context, obj, layer):
         gray = stored[:, 0]
         acc.write_colors(data.PAINT, np.stack([gray, gray, gray, np.ones_like(gray)], axis=1))
     state.painting = layer.uid
+    _return_modes[mesh.name] = context.mode
+    if context.mode != "PAINT_VERTEX":
+        bpy.ops.object.mode_set(mode="VERTEX_PAINT")  # from Edit Mode this also writes PAINT into the mesh
     data.make_active(mesh, data.PAINT)
     _last[mesh.name] = _checksum(mesh)
-    if context.mode != "PAINT_VERTEX":
-        bpy.ops.object.mode_set(mode="VERTEX_PAINT")
 
 
 def _strokes(mesh):
