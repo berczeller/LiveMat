@@ -253,12 +253,7 @@ def draw_blend_sources(layout, material):
         name = next(n for k, _l, n in BLEND_SOURCES if k == wm.livemat_blend_source)
         hint.label(text=f"No {name} material. Pick one in the Blend tab", icon="INFO")
         return
-    draw_material(layout, source)
-    # Blend materials copy their sources' nodes when built, so edits show after an update.
-    layout.separator(factor=0.5)
-    row = layout.row()
-    row.scale_y = 1.2
-    row.operator("livemat.blend_material_rebuild", text="Update Blend Material", icon="FILE_REFRESH")
+    draw_material(layout, source)  # edits reach the Blend material by themselves (blend/live.py)
 
 
 def draw_material(layout, material):

@@ -178,7 +178,6 @@ def _draw_materials(layout, material, section, end_section):
     row = col.row(align=True)
     label = ("Rust 4-Way Blend" if setup.height_curve == "RUST" else "Height Blend") if setup.use_height else "Linear Blend"
     row.popover("LIVEMAT_PT_blend_height", text=label, icon="MOD_DISPLACE")
-    row.operator("livemat.blend_material_rebuild", text="", icon="FILE_REFRESH")
     col.prop(setup, "ao_strength", text="AO Strength", slider=True)
     end_section(body)
 

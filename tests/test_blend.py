@@ -744,6 +744,29 @@ class BlendMaterialTest(BlendTestBase):
         self.assertFalse(material.is_source(self.obj.active_material))
 
 
+class LiveBlendTest(BlendMaterialTest):
+    """Blend materials follow their sources' edits without a manual update."""
+
+    def test_source_edits_rebuild_the_blend(self):
+        from livemat.blend import live
+        from livemat.build import material as builder
+        from livemat.build import nodegroup
+
+        bpy.ops.livemat.blend_material_create()
+        blend = self.obj.active_material
+        blend.livemat_blend_material.layer_r = self.moss
+        blend.livemat_blend_material.use_height = False
+        self.set_mask_r(1.0)
+        live.check()  # first look: only records
+        moss = self.render()
+        self.assertEqual(live.check(), [])  # nothing changed
+        group = builder.livemat_group_node(self.moss)
+        group.inputs[nodegroup.BASE_TINT].default_value = (0.0, 0.0, 0.0, 1.0)
+        self.assertEqual(live.check(), [blend])
+        self.assertEqual(live.check(), [])
+        self.assertTrue(all(c < 0.02 for c in self.render()), moss)  # the black tint reached the Blend material
+
+
 class PixelMaskTest(BlendMaterialTest):
     """Mask Blend: the packed RGBA mask (A is AO), painting, baking from vertex colors and export layouts."""
 
