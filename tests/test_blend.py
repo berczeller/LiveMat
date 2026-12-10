@@ -1,6 +1,7 @@
 """Blend: layers, Edit Mode tools, edge angle, saved selections and export."""
 
 import math
+import os
 import unittest
 
 import bmesh
@@ -877,6 +878,40 @@ class LiveBlendTest(BlendMaterialTest):
         self.assertEqual(live.check(), [blend])
         self.assertEqual(live.check(), [])
         self.assertTrue(all(c < 0.02 for c in self.render()), moss)  # the black tint reached the Blend material
+
+
+class RustBlendMaskTest(BlendMaterialTest):
+    """A Rust layer with a _mask blends by it, as Rust's BlendMaskMap; without one, by its height."""
+
+    def rust_material(self, name, maps):
+        from livemat import registry
+        from livemat.build import material as builder
+        from livemat.core import scanner
+        from tests.fixtures import make_texture_set
+
+        folder = os.path.join(self._tmp.name, name)
+        os.makedirs(folder)
+        make_texture_set(folder, name, maps)
+        preset = registry.get("rust_standard")
+        material = bpy.data.materials.new(name)
+        builder.build_material(material, scanner.scan_folder(folder, preset).sets[0], preset, folder=folder)
+        return material
+
+    def blends_by_mask(self, blend, source):
+        """Whether the layer's Blend Mask output drives its weight (its Height is always mixed in)."""
+        node = next(n for n in blend.node_tree.nodes if n.bl_idname == "ShaderNodeGroup" and n.label == source.name)
+        return node.outputs["Blend Mask"].is_linked
+
+    def test_mask_steers_the_blend(self):
+        masked = self.rust_material("plaster", {"_bc": (200, 200, 200), "_mask": (40,)})
+        plain = self.rust_material("paint", {"_bc": (40, 40, 200)})
+        bpy.ops.livemat.blend_material_create()
+        blend = self.obj.active_material
+        setup = blend.livemat_blend_material
+        setup.layer_r, setup.layer_g = masked, plain
+        setup.height_curve = "RUST"
+        self.assertTrue(self.blends_by_mask(blend, masked))
+        self.assertFalse(self.blends_by_mask(blend, plain))
 
 
 class PixelMaskTest(BlendMaterialTest):

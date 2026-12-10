@@ -38,6 +38,7 @@ from . import data
 TAG = "livemat_is_blend"  # not livemat_blend_material: that name holds the settings
 LAYER_GROUP_PREFIX = "LiveMat Layer "
 SURFACE = [name for name, *_rest in nodegroup.SURFACE_OUTPUTS]
+MIXED = [name for name in SURFACE if name != "Blend Mask"]  # the blend mask steers blending, it isn't blended
 SOURCE_TAGS = {"texture", "group", "channels", "detail_uv", "detail_mapping"}
 
 
@@ -47,6 +48,21 @@ def is_source(material):
 
 
 # Layer groups
+
+
+def blend_height_output(node, source):
+    """The height a layer blends by: its blend mask (Rust's _mask) when it has one, else its Height."""
+    from .. import registry
+    from ..build import material as builder
+
+    preset = registry.get(source.get("livemat_preset", ""))
+    slot = preset.slot_for("blend_mask") if preset is not None else None
+    texture = builder.livemat_texture_nodes(source).get(slot.id) if slot is not None else None
+    if getattr(texture, "image", None) is not None:
+        mask = node.outputs.get("Blend Mask")  # missing until an older group is rebuilt
+        if mask is not None:
+            return mask
+    return node.outputs["Height"]
 
 
 def layer_group(source):
@@ -215,8 +231,9 @@ def build(material):
             continue
         layer = source_node(source, column - 2)
         m = channels[channel]
+        blend_height = blend_height_output(layer, source)
         if setup.use_height and setup.height_curve == "RUST":
-            height = layer.outputs["Height"]
+            height = blend_height
             if setup.rust_height_srgb:
                 height = _srgb_decode(g, height, column)
             factor = 1.0 + getattr(setup, f"rust_factor_{channel.lower()}")
@@ -227,14 +244,15 @@ def build(material):
             falloff = max(getattr(setup, f"falloff_{channel.lower()}"), 1e-4)
             mask_part = g.math("MULTIPLY_ADD", column, g.math("SUBTRACT", column, m, 0.5), influence + falloff)
             g.feed(mask_part.node.inputs[2], falloff / 2.0)
-            height = g.math("SUBTRACT", column, layer.outputs["Height"], 0.5)
+            height = g.math("SUBTRACT", column, blend_height, 0.5)
             total = g.math("MULTIPLY_ADD", column + 1, height, influence)
             g.feed(total.node.inputs[2], mask_part)
             weight = g.math("DIVIDE", column + 1, total, falloff, clamp=True)
         else:
             weight = m
         for name, kind, *_rest in nodegroup.SURFACE_OUTPUTS:
-            surface[name] = _mix(g, column + 2, kind, weight, surface[name], layer.outputs[name])
+            if name in MIXED:
+                surface[name] = _mix(g, column + 2, kind, weight, surface[name], layer.outputs[name])
         column += 3
 
     # A is ambient occlusion: it darkens the blended color, scaled by AO Strength.

@@ -265,6 +265,10 @@ class MaterialEditTest(OperatorTestBase):
         self.assertAlmostEqual(self.group_input("Height").default_value[0], 0.5)
 
     def test_switch_to_preset_without_matching_files(self):
+        # Rust now takes _BaseColor and _Normal too, so leave only a file no preset reads.
+        for name in os.listdir(self.folder):
+            os.remove(os.path.join(self.folder, name))
+        write_png(os.path.join(self.folder, "Crate_Weird.png"), (1, 1, 1))
         with self.assertRaises(RuntimeError):
             bpy.ops.livemat.switch_preset(material="Crate", preset="rust_standard")
         self.assertEqual(self.material["livemat_preset"], "default_metal_rough")

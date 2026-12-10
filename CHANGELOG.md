@@ -4,6 +4,13 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+### Added
+- Rust presets recognise the older texture names still used in the Rust project: `_albedo`, `_diffuse`, `_diff`, `_basecolor` and `_base_color` for the base color, `_normal`, `_normals` and `_n`, `_metallicsmoothness` or `_specgloss`, `_emission` and `_emissive`, `_height` and `_displacement`, `_occlusion` and `_ambientocclusion`, `_alpha` and `_opacity`.
+- Rust presets read `_mask` as a blend mask, like the BlendMaskMap of Rust's blend shaders. A Blend material blends a layer by its blend mask, when its material has one, instead of its height.
+
+### Changed
+- The Rust spec/gloss preset's description mentions baked LODs as well as skins.
+
 ## [0.6.1] - 2026-11-30
 
 ### Changed

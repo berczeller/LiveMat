@@ -48,6 +48,7 @@ SEMANTICS = {
     "ao": "value",
     "alpha": "value",
     "height": "value",
+    "blend_mask": "value",  # a layer's blend height, as Rust's _mask (BlendMaskMap)
     "detail_normal": "vector",
 }
 
@@ -66,6 +67,7 @@ SEMANTIC_DEFAULTS = {
     "ao": 1.0,
     "alpha": 1.0,
     "height": 0.5,
+    "blend_mask": 1.0,
     "detail_normal": (0.5, 0.5, 1.0),
 }
 

@@ -28,6 +28,7 @@ SEMANTIC_NAMES = {
     "ao": "Occlusion",
     "alpha": "Alpha",
     "height": "Height",
+    "blend_mask": "Blend Mask",
 }
 
 # Sliders shown under the slot that holds each semantic, like Unity's inspector.

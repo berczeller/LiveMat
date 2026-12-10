@@ -47,8 +47,8 @@ Texture sets from Substance 3D Painter, Designer and game pipelines never come i
 | Unity Mask Map (URP/HDRP) | Base Map (+ alpha), Mask Map (Metal R, AO G, Smoothness A), Normal, Height, Emission | OpenGL |
 | Unreal | Base Color, Metallic, Roughness, Normal, AO, Height, Emissive, Opacity | DirectX |
 | Unreal Packed | Base Color, ORM (AO R, Roughness G, Metal B), Normal, Height, Emissive, Opacity | DirectX |
-| Rust Standard | `_bc`, `_mg` (Metal RGB, Gloss A), `_nrm`, `_ao`, `_disp`, `_em`, `_a` | OpenGL |
-| Rust Standard (Spec/Gloss) | `_bc` (diffuse), `_sg` (Specular RGB, Gloss A), `_nrm`, `_ao`, `_disp`, `_em`, `_a` | OpenGL |
+| Rust Standard | `_bc`, `_mg` (Metal RGB, Gloss A), `_nrm`, `_ao`, `_disp`, `_mask` (blend mask), `_em`, `_a`, plus older names like `_albedo`, `_normal` or `_metallicsmoothness` | OpenGL |
+| Rust Standard (Spec/Gloss) | `_bc` (diffuse), `_sg` (Specular RGB, Gloss A), `_nrm`, `_ao`, `_disp`, `_mask` (blend mask), `_em`, `_a`, plus older names like `_diffuse`, `_normal` or `_specgloss`. For skins and baked LODs | OpenGL |
 
 Every preset also takes a detail normal (`_detail_normal`, `_detail_nrm`, `_detail_n` or `_dnrm`), blended over the main normal like Unity's detail layer. AO loads with its strength at 0 and height with a bump strength of 0, since neither belongs in a physically based material by default. Turn them up in the inspector if you want them.
 

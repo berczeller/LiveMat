@@ -28,6 +28,40 @@ class RustScanTest(unittest.TestCase):
         self.assertEqual(texture_set.name, "SpeedLoader")
         self.assertEqual(sorted(texture_set.files), ["ao", "bc", "mg", "nrm"])
 
+    def scan(self, preset_id):
+        return scanner.scan_folder(self.folder, self.presets[preset_id])
+
+    def test_old_suffix_names_still_in_the_project(self):
+        make_texture_set(self.folder, "crate", {"_albedo": (200, 120, 60), "_normal": (128, 128, 255), "_specgloss": (60, 60, 60, 200)})
+        old = self.scan("rust_standard_specular").sets[0]
+        self.assertEqual(sorted(old.files), ["bc", "nrm", "sg"])
+        modern = tempfile.TemporaryDirectory()
+        self.addCleanup(modern.cleanup)
+        make_texture_set(modern.name, "crate", {"_bc": (200, 120, 60), "_nrm": (128, 128, 255), "_sg": (60, 60, 60, 200)})
+        new = scanner.scan_folder(modern.name, self.presets["rust_standard_specular"]).sets[0]
+        self.assertEqual((old.key, sorted(old.files)), (new.key, sorted(new.files)))
+        make_texture_set(self.folder, "barrel", {"_diffuse": (1, 1, 1), "_metallic_smoothness": (1, 1, 1, 1), "_emissive": (1, 1, 1), "_height": (1,), "_ambientocclusion": (1,), "_opacity": (1,)})
+        barrel = next(s for s in self.scan("rust_standard").sets if s.key == "barrel")
+        self.assertEqual(sorted(barrel.files), ["a", "ao", "bc", "disp", "em", "mg"])
+
+    def test_short_suffixes_match_whole_words_only(self):
+        make_texture_set(self.folder, "wall", {"_bc": (1, 1, 1), "_n": (128, 128, 255), "_a": (255,), "_detail_n": (128, 128, 255)})
+        write_png(os.path.join(self.folder, "pattern.png"), (1, 1, 1))  # ends in n, but not _n
+        write_png(os.path.join(self.folder, "lamina.png"), (1, 1, 1))  # ends in a, but not _a
+        result = self.scan("rust_standard")
+        wall = result.sets[0]
+        self.assertEqual(sorted(wall.files), ["a", "bc", "detail_normal", "nrm"])
+        self.assertEqual(sorted(os.path.basename(p) for p in result.unmatched), ["lamina.png", "pattern.png"])
+
+    def test_mask_is_a_non_color_blend_mask(self):
+        make_texture_set(self.folder, "plaster", {"_bc": (1, 1, 1), "_mask": (128,)})
+        preset = self.presets["rust_standard"]
+        texture_set = scanner.scan_folder(self.folder, preset).sets[0]
+        self.assertIn("mask", texture_set.files)
+        slot = preset.slot_for("blend_mask")
+        self.assertEqual(slot.colorspace, "Non-Color")
+        self.assertEqual(scanner.scan_folder(self.folder, preset).unmatched, [])
+
     def test_composite_ao_maps_are_ignored(self):
         make_texture_set(self.folder, "rock", {"_bc": (1, 1, 1)})
         write_png(os.path.join(self.folder, "rock_bc_ao.png"), (1, 1, 1))

@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "rust_standard_specular",
   "name": "Rust Standard (Spec/Gloss)",
-  "description": "Rust's spec/gloss variant used for skins: _bc as diffuse, _sg (specular RGB, gloss A), _nrm (OpenGL), _ao.",
+  "description": "Rust's spec/gloss variant used for skins and baked LODs: _bc as diffuse, _sg (specular RGB, gloss A), _nrm (OpenGL), _ao, _mask.",
   "normal_format": "OPENGL",
   "gloss_curve": "LINEAR",
   "ignore": ["bc_ao", "hm_ao_gloss"],
@@ -10,43 +10,49 @@
     {
       "id": "bc",
       "label": "Base Color",
-      "suffixes": ["bc"],
+      "suffixes": ["bc", "albedo", "diffuse", "diff", "basecolor", "base_color"],
       "channels": {"RGB": "diffuse"}
     },
     {
       "id": "sg",
       "label": "Specular Gloss",
-      "suffixes": ["sg"],
+      "suffixes": ["sg", "specgloss", "spec_gloss"],
       "channels": {"RGB": "specular", "A": "gloss"}
     },
     {
       "id": "nrm",
       "label": "Normal",
-      "suffixes": ["nrm"],
+      "suffixes": ["nrm", "normal", "normals", "n"],
       "channels": {"RGB": "normal"}
     },
     {
       "id": "ao",
       "label": "Ambient Occlusion",
-      "suffixes": ["ao"],
+      "suffixes": ["ao", "occlusion", "ambientocclusion"],
       "channels": {"R": "ao"}
     },
     {
       "id": "disp",
       "label": "Displacement",
-      "suffixes": ["disp"],
+      "suffixes": ["disp", "height", "displacement"],
       "channels": {"R": "height"}
+    },
+    {
+      "id": "mask",
+      "label": "Blend Mask",
+      "suffixes": ["mask"],
+      "channels": {"R": "blend_mask"}
     },
     {
       "id": "em",
       "label": "Emission",
-      "suffixes": ["em"],
+      "suffixes": ["em", "emission", "emissive"],
       "channels": {"RGB": "emission"}
     },
     {
       "id": "a",
       "label": "Alpha",
-      "suffixes": ["a"],
+      "suffixes": ["a", "alpha", "opacity"],
       "channels": {"R": "alpha"}
     }
   ]
