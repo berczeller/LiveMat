@@ -860,6 +860,44 @@ class BlendMaterialTest(BlendTestBase):
 class LiveBlendTest(BlendMaterialTest):
     """Blend materials follow their sources' edits without a manual update."""
 
+    def test_layer_group_ownership_and_rename(self):
+        from livemat.blend import material
+
+        other = bpy.data.node_groups.new(material.LAYER_GROUP_PREFIX + self.moss.name, "ShaderNodeTree")
+        other.nodes.new("ShaderNodeValue").name = "UserNode"
+        layer = material.layer_group(self.moss)
+        self.assertNotEqual(other, layer)
+        self.assertIn("UserNode", other.nodes)
+        self.moss.name = "Green Moss"
+        self.assertEqual(material.layer_group(self.moss), layer)
+
+    def test_shared_layer_built_once_per_batch(self):
+        from unittest.mock import patch
+        from livemat.blend import material
+
+        bpy.ops.livemat.blend_material_create()
+        other = self.obj.active_material.copy()
+        other.use_fake_user = True
+        with patch.object(material, "layer_group", wraps=material.layer_group) as build:
+            material.rebuild_all()
+            self.assertEqual(build.call_count, 1)
+
+    def test_sampling_changes_propagate(self):
+        from livemat.blend import live, material
+        from livemat.build import material as builder
+
+        bpy.ops.livemat.blend_material_create()
+        blend = self.obj.active_material
+        blend.livemat_blend_material.layer_r = self.moss
+        live.check()
+        source = builder.livemat_texture_nodes(self.moss)["base_color"]
+        layer = material.layer_group(self.moss)
+        for key, value in (("interpolation", "Closest"), ("extension", "CLIP"), ("projection", "BOX")):
+            setattr(source, key, value)
+            self.assertEqual(live.check(), [blend])
+            copy = next(n for n in layer.nodes if getattr(n, "image", None) == source.image)
+            self.assertEqual(getattr(copy, key), value)
+
     def test_source_edits_rebuild_the_blend(self):
         from livemat.blend import live
         from livemat.build import material as builder

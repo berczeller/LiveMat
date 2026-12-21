@@ -65,12 +65,23 @@ def blend_height_output(node, source):
     return node.outputs["Height"]
 
 
+COPY_PROPERTIES = {
+    "ShaderNodeTexImage": ("image", "interpolation", "projection", "extension", "projection_blend"),
+    "ShaderNodeGroup": ("node_tree",),
+    "ShaderNodeMapping": ("vector_type",),
+}
+
+
 def layer_group(source):
     """A node group holding `source`'s LiveMat nodes, outputting its surface. Rebuilt each time."""
     name = LAYER_GROUP_PREFIX + source.name
-    group = bpy.data.node_groups.get(name)
-    if group is None or group.library is not None:
+    group = next((g for g in bpy.data.node_groups
+                  if g.library is None and g.bl_idname == "ShaderNodeTree"
+                  and (g.get("livemat_owner") == source or (
+                      "livemat_owner" not in g and g.get("livemat_layer_of") == source.name))), None)
+    if group is None:
         group = bpy.data.node_groups.new(name, "ShaderNodeTree")
+    group["livemat_owner"] = source
     group.nodes.clear()
     outputs = [i.name for i in group.interface.items_tree if i.item_type == "SOCKET" and i.in_out == "OUTPUT"]
     if outputs != SURFACE:
@@ -92,13 +103,8 @@ def layer_group(source):
         copy.location = node.location
         copy.label = node.label
         copy.hide = node.hide
-        if node.bl_idname == "ShaderNodeTexImage":
-            for prop in ("image", "interpolation", "projection", "extension"):
-                setattr(copy, prop, getattr(node, prop))
-        elif node.bl_idname == "ShaderNodeGroup":
-            copy.node_tree = node.node_tree
-        elif node.bl_idname == "ShaderNodeMapping":
-            copy.vector_type = node.vector_type
+        for prop in COPY_PROPERTIES.get(node.bl_idname, ()):
+            setattr(copy, prop, getattr(node, prop))
         for target, original in zip(copy.inputs, node.inputs):
             if hasattr(original, "default_value") and not original.is_linked:
                 try:
@@ -191,7 +197,7 @@ def _mix(g, column, kind, factor, a, b):
     return next(s for s in node.outputs if s.identifier == sockets[2])
 
 
-def build(material):
+def build(material, groups=None):
     """Rebuild a Blend material's nodes from its setup."""
     setup = material.livemat_blend_material
     tree = material.node_tree
@@ -208,13 +214,14 @@ def build(material):
 
     # One layer group per source material, built once: rebuilding a group recreates
     # its sockets, which would invalidate every socket reference taken before.
-    groups = {}
+    if groups is None:
+        groups = {}
 
     def source_node(source, column):
-        if source.name not in groups:
-            groups[source.name] = layer_group(source)
+        if source not in groups:
+            groups[source] = layer_group(source)
         node = g.new("ShaderNodeGroup", column)
-        node.node_tree = groups[source.name]
+        node.node_tree = groups[source]
         node.label = source.name
         node.width = 200
         return node
@@ -367,6 +374,7 @@ def create(obj, mode="VERTEX"):
 
 
 def rebuild_all():
+    groups = {}
     for material in bpy.data.materials:
         if material.get(TAG) and material.library is None:
-            build(material)
+            build(material, groups)

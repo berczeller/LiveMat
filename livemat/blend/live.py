@@ -12,11 +12,12 @@ the node editor, scripts or undo all show up within a moment.
 
 import bpy
 
+from .. import watch
 from . import material
 
 INTERVAL = 0.3  # seconds between checks
 
-_prints = {}  # source material name -> fingerprint last seen, session only
+_prints = {}  # source session ID -> fingerprint last seen, session only
 
 
 def _value(socket):
@@ -34,13 +35,16 @@ def fingerprint(source):
     tree = source.node_tree
     if tree is None:
         return None
-    parts = [source.get("livemat_preset")]
+    parts = [source.name, source.get("livemat_preset")]
     for node in tree.nodes:
+        if node.get("livemat") not in material.SOURCE_TAGS:
+            continue
         image = getattr(node, "image", None)
         group = getattr(node, "node_tree", None)
         parts.append((
             node.name,
             node.bl_idname,
+            tuple(getattr(node, prop) for prop in material.COPY_PROPERTIES.get(node.bl_idname, ())),
             image.name if image else None,
             image.filepath if image else None,
             image.colorspace_settings.name if image else None,
@@ -65,31 +69,34 @@ def blends_by_source():
     return found
 
 
-def check():
-    """Rebuild the Blend materials whose sources changed since the last check. Returns them."""
+def check(changed=(), *, force=False):
+    """Update dependent blends once per batch, retrying failures on the next tick."""
     users = blends_by_source()
-    stale = []
+    changed = set(changed)
+    current = {source.session_uid: fingerprint(source) for source in users}
+    stale = {}
     for source, blends in users.items():
-        current = fingerprint(source)
-        before = _prints.get(source.name)
-        _prints[source.name] = current
-        if before is not None and before != current:
-            stale.extend(b for b in blends if b not in stale)
-    for name in [n for n in _prints if n not in {s.name for s in users}]:
-        del _prints[name]  # no longer a source
+        uid = source.session_uid
+        if force or source in changed or _prints.get(uid, current[uid]) != current[uid]:
+            stale.update(dict.fromkeys(blends))
+    groups = {}
     for blend in stale:
-        material.build(blend)
-    return stale
+        material.build(blend, groups)
+    _prints.clear()
+    _prints.update(current)
+    return list(stale)
 
 
 def _tick():
+    if watch.busy():
+        return INTERVAL
     try:
         check()
     except Exception:  # a failing timer would stop updating for the rest of the session
         import traceback
 
         traceback.print_exc()
-    return INTERVAL
+    return INTERVAL if _prints else 2.0
 
 
 @bpy.app.handlers.persistent
