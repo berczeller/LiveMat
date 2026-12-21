@@ -43,7 +43,7 @@ def painting_layer(mesh):
     if not state.painting:
         return None, None
     for channel in data.CHANNELS:
-        for layer in data.layers_of(state, channel):
+        for layer in data.layers_of(data.stack_for(mesh), channel):
             if layer.uid == state.painting:
                 return channel, layer
     return None, None
@@ -53,7 +53,9 @@ def start(context, obj, layer):
     """Open `layer` for painting: fill PAINT with its strokes so far and enter Vertex Paint."""
     mesh = obj.data
     state = mesh.livemat_blend
-    channel = next((c for c in data.CHANNELS if any(l.uid == layer.uid for l in data.layers_of(state, c))), None)
+    channel = next((c for c in data.CHANNELS if any(l.uid == layer.uid for l in data.layers_of(data.stack_for(mesh), c))), None)
+    state.paint_target = data.color_name(mesh)
+    state.paint_name = data.temporary_name(mesh, data.PAINT)
     colored = channel in TINTS and not state.view_channel
     with data.access(mesh) as acc:
         stored = acc.read_layer(data.layer_attribute(layer.uid))
@@ -64,7 +66,7 @@ def start(context, obj, layer):
             rgba[:, 3] = 1.0
         else:
             rgba = np.stack([gray, gray, gray, np.ones_like(gray)], axis=1)
-        acc.write_colors(data.PAINT, rgba)
+        acc.write_colors(state.paint_name, np.clip(rgba, 0, 1))
     if colored:
         _tinted[mesh.name] = channel
     else:
@@ -76,12 +78,12 @@ def start(context, obj, layer):
     from . import brush
 
     brush.activate(context, "VERTEX_PAINT")
-    data.make_active(mesh, data.PAINT)
+    data.make_active(mesh, state.paint_name)
     _last[mesh.name] = _checksum(mesh)
 
 
 def _strokes(mesh):
-    attribute = mesh.color_attributes.get(data.PAINT)
+    attribute = mesh.color_attributes.get(mesh.livemat_blend.paint_name)
     if attribute is None:
         return None
     values = np.zeros(len(attribute.data) * 4, dtype=np.float32)
@@ -112,7 +114,9 @@ def sync(mesh):
     _last[mesh.name] = checksum
     with data.access(mesh) as acc:
         stored = acc.read_layer(data.layer_attribute(layer.uid))
+        changed = np.flatnonzero(stored[:, 0] != strokes)
         stored[:, 0] = strokes
+        data.spread_points(acc, stored, changed)
         acc.write_layer(data.layer_attribute(layer.uid), stored)
     data.composite_mesh(mesh)
     return True
@@ -121,10 +125,13 @@ def sync(mesh):
 def finish(mesh):
     """Store the strokes, remove PAINT and stop painting. Doesn't change modes."""
     sync(mesh)
-    mesh.livemat_blend.painting = ""
-    attribute = mesh.color_attributes.get(data.PAINT)
+    state = mesh.livemat_blend
+    state.painting = ""
+    attribute = mesh.color_attributes.get(mesh.livemat_blend.paint_name)
     if attribute is not None:
         mesh.color_attributes.remove(attribute)
+    data.make_active(mesh, state.paint_target)
+    state.paint_name = state.paint_target = ""
     _last.pop(mesh.name, None)
     _tinted.pop(mesh.name, None)
     data.composite_mesh(mesh)

@@ -47,14 +47,13 @@ class _EditOperator(_MeshOperator):
 
 class LIVEMAT_OT_blend_start(_MeshOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_start"
-    bl_label = "Add Blend Mask"
-    bl_description = "Give this mesh a Blend mask: an RGBA vertex color the engine reads, built from layers"
+    bl_label = "Create Color Attribute"
+    bl_description = "Create a corner byte color attribute with black RGB and full alpha"
 
     def execute(self, context):
         mesh = _mesh(context)
-        data.composite_mesh(mesh)
-        if not mesh.is_editmode:
-            export.move_first(mesh)
+        if not data.color_name(mesh):
+            data.composite_mesh(mesh)
         return {"FINISHED"}
 
 
@@ -206,7 +205,7 @@ class LIVEMAT_OT_blend_layer_add(_LayerOperator, bpy.types.Operator):
 
     def execute(self, context):
         mesh = _mesh(context)
-        if mesh.color_attributes.get(data.FINAL) is None:
+        if not data.color_name(mesh):
             data.composite_mesh(mesh)
         names = {"FILL": "Fill", "PAINT": "Paint", "GENERATOR": dict(
             AO="AO", THICKNESS="Thickness", CURVATURE="Curvature", EDGES="Edge Wear")[self.generator]}
@@ -277,7 +276,7 @@ class LIVEMAT_OT_blend_brush(_LayerOperator, bpy.types.Operator):
     def execute(self, context):
         mesh = _mesh(context)
         state = mesh.livemat_blend
-        if mesh.color_attributes.get(data.FINAL) is None:
+        if not data.color_name(mesh):
             data.composite_mesh(mesh)
         layer = _active_layer(mesh)
         if layer is None or layer.kind != "PAINT":
@@ -331,7 +330,7 @@ class LIVEMAT_OT_blend_bake(_LayerOperator, bpy.types.Operator):
         except generators.BakeError as error:
             self.report({"ERROR"}, str(error))
             return {"CANCELLED"}
-        name = next((l.name for l in data.all_layers(_mesh(context).livemat_blend) if l.uid == uid), "the layer")
+        name = next((l.name for l in data.all_layers(data.stack_for(_mesh(context))) if l.uid == uid), "the layer")
         self.report({"INFO"}, f"Baked {name}: raw values from {low:.3f} to {high:.3f}")
         return {"FINISHED"}
 
@@ -346,7 +345,7 @@ class LIVEMAT_OT_blend_layer_remove(_LayerOperator, bpy.types.Operator):
         state = mesh.livemat_blend
         if _active_layer(mesh) is None:
             return {"CANCELLED"}
-        data.remove_layer(mesh, state.channel, getattr(state, f"active_{state.channel.lower()}"))
+        data.remove_layer(mesh, state.channel, getattr(data.stack_for(mesh), f"active_{state.channel.lower()}"))
         data.composite_mesh(mesh)
         return {"FINISHED"}
 
@@ -389,17 +388,77 @@ def current_view(context, mesh):
 
 
 def _remove_view(mesh):
+    state = mesh.livemat_blend
+    if not state.view_name:
+        return
+    target = data.color_name(mesh)
     if mesh.is_editmode:
         bm = bmesh.from_edit_mesh(mesh)
-        layer = bm.loops.layers.color.get(data.VIEW)
+        layer = bm.loops.layers.color.get(state.view_name)
         if layer is not None:
             bm.loops.layers.color.remove(layer)
             bmesh.update_edit_mesh(mesh, loop_triangles=False, destructive=False)
     else:
-        attribute = mesh.color_attributes.get(data.VIEW)
+        attribute = mesh.color_attributes.get(state.view_name)
         if attribute is not None:
             mesh.color_attributes.remove(attribute)
-        data.make_active(mesh, data.FINAL)
+    state.view_name = state.view_target = ""
+    data.make_active(mesh, target)
+
+
+class LIVEMAT_OT_color_select(_MeshOperator, bpy.types.Operator):
+    bl_idname = "livemat.color_select"
+    bl_label = "Select Color Attribute"
+    attribute: StringProperty(options={"SKIP_SAVE"})
+
+    def execute(self, context):
+        mesh = _mesh(context)
+        state = mesh.livemat_blend
+        if state.painting or self.attribute not in data.color_names(mesh):
+            return {"CANCELLED"}
+        _remove_view(mesh)
+        data.make_active(mesh, self.attribute)
+        if state.view_channel:
+            data.preview(mesh)
+        return {"FINISHED"}
+
+
+class LIVEMAT_MT_colors(bpy.types.Menu):
+    bl_label = "Color Attribute"
+
+    def draw(self, context):
+        mesh = context.object.data
+        for name in data.color_names(mesh):
+            icon = "CHECKMARK" if data.color_name(mesh) == name else "NONE"
+            self.layout.operator("livemat.color_select", text=name, icon=icon).attribute = name
+
+
+class LIVEMAT_OT_color_reset(_MeshOperator, bpy.types.Operator):
+    bl_idname = "livemat.color_reset"
+    bl_label = "Reset Color Layers"
+    flatten: BoolProperty(options={"SKIP_SAVE"})
+
+    @classmethod
+    def poll(cls, context):
+        mesh = _mesh(context)
+        if mesh is None or mesh.livemat_blend.painting:
+            return False
+        stack = data.stack_for(mesh)
+        return stack is not None and bool(stack.original or stack.flattened or any(data.all_layers(stack)))
+
+    def invoke(self, context, event):
+        title = "Flatten all four channels?" if self.flatten else "Discard edits to all four channels?"
+        return context.window_manager.invoke_confirm(self, event, title=title,
+            confirm_text="Flatten" if self.flatten else "Restore Original")
+
+    def execute(self, context):
+        try:
+            with object_mode(context):
+                data.reset_stack(_mesh(context), self.flatten)
+        except ValueError as error:
+            self.report({"WARNING"}, str(error))
+            return {"CANCELLED"}
+        return {"FINISHED"}
 
 
 class LIVEMAT_OT_blend_view(_MeshOperator, bpy.types.Operator):
@@ -445,7 +504,8 @@ class LIVEMAT_OT_blend_view(_MeshOperator, bpy.types.Operator):
         state.view_channel = state.channel if self.mode == "CHANNEL" else ""
         if self.mode == "COLORS":
             _remove_view(mesh)
-        data.composite_mesh(mesh)
+        else:
+            data.preview(mesh)
         return {"FINISHED"}
 
 
@@ -460,7 +520,8 @@ class LIVEMAT_OT_blend_material_create(_MeshOperator, bpy.types.Operator):
     def execute(self, context):
         from . import material
 
-        created = material.create(context.object, context.scene.livemat_blend_tool.mode)
+        mode = data.editor_mode(_mesh(context), context.scene.livemat_blend_tool.mode)
+        created = material.create(context.object, mode)
         self.report({"INFO"}, f"Created {created.name}. Pick a material for R, G and B")
         return {"FINISHED"}
 
@@ -498,6 +559,21 @@ def _blend_material(context):
     return mat if mat is not None and mat.get(material.TAG) else None
 
 
+class LIVEMAT_OT_color_bind(_MeshOperator, bpy.types.Operator):
+    bl_idname = "livemat.color_bind"
+    bl_label = "Use Selected Colors"
+    bl_description = "Use this color attribute in the active Blend material for all its users"
+
+    def execute(self, context):
+        from . import material
+
+        blend = _blend_material(context)
+        if not blend or not data.color_name(_mesh(context)):
+            return {"CANCELLED"}
+        material.bind_colors(blend, _mesh(context))
+        return {"FINISHED"}
+
+
 class LIVEMAT_OT_blend_mode(bpy.types.Operator):
     bl_idname = "livemat.blend_mode"
     bl_label = "Blend Mode"
@@ -513,7 +589,10 @@ class LIVEMAT_OT_blend_mode(bpy.types.Operator):
 
     def execute(self, context):
         context.scene.livemat_blend_tool.mode = self.mode
-        material = _blend_material(context) if _mesh(context) is not None else None
+        mesh = _mesh(context)
+        if mesh is not None:
+            mesh.livemat_blend.preferred_mode = self.mode
+        material = _blend_material(context) if mesh is not None else None
         if material is not None:
             setup = material.livemat_blend_material
             if setup.painting:
@@ -585,7 +664,7 @@ class LIVEMAT_OT_blend_mask_done(_MaskOperator, bpy.types.Operator):
 
 class LIVEMAT_OT_blend_mask_from_vertex(_MaskOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_mask_from_vertex"
-    bl_label = "Bake from Vertex Blend"
+    bl_label = "Bake from Vertex Colors"
     bl_description = "Bake this mesh's vertex mask into the packed mask texture, through the UVs"
 
     def execute(self, context):
@@ -654,8 +733,8 @@ class LIVEMAT_OT_blend_mask_export(_MaskOperator, bpy.types.Operator):
 
 class LIVEMAT_OT_blend_move_first(_MeshOperator, bpy.types.Operator):
     bl_idname = "livemat.blend_move_first"
-    bl_label = "Export the Mask First"
-    bl_description = "Reorder the color attributes so the Blend mask is exported first. Their data is kept"
+    bl_label = "Export Selected Colors First"
+    bl_description = "Move the selected color attribute to the first export slot"
 
     def execute(self, context):
         with object_mode(context):
@@ -679,6 +758,10 @@ class LIVEMAT_OT_blend_check(_MeshOperator, bpy.types.Operator):
 
 register, unregister = bpy.utils.register_classes_factory(
     (
+        LIVEMAT_MT_colors,
+        LIVEMAT_OT_color_select,
+        LIVEMAT_OT_color_bind,
+        LIVEMAT_OT_color_reset,
         LIVEMAT_OT_blend_start,
         LIVEMAT_OT_blend_fill,
         LIVEMAT_OT_blend_select_angle,

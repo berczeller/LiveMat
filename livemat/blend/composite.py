@@ -35,7 +35,7 @@ def blend(below, value, alpha, mode):
         result = below + (np.minimum(below, value) - below) * alpha
     else:
         raise ValueError(f"unknown blend mode {mode!r}")
-    return np.clip(result, 0.0, 1.0)
+    return np.where(alpha == 0, below, np.clip(result, 0.0, 1.0))
 
 
 def levels(raw, low, high, invert=False):
@@ -51,7 +51,7 @@ def channel(base, layers, count):
     `layers` holds (values, coverage, opacity, mode) tuples, where values
     and coverage are arrays of `count` floats.
     """
-    result = np.full(count, float(base), dtype=np.float32)
+    result = np.broadcast_to(np.asarray(base, dtype=np.float32), (count,))
     for values, coverage, opacity, mode in reversed(list(layers)):
         result = blend(result, values, np.clip(coverage, 0.0, 1.0) * opacity, mode)
     return result.astype(np.float32)

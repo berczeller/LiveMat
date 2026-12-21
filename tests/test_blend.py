@@ -95,6 +95,181 @@ class MaskStartTest(BlendTestBase):
         self.assertEqual(export.issues(self.mesh), [])
 
 
+class ImportedColorsTest(BlendTestBase):
+    def setUp(self):
+        super().setUp()
+        bpy.ops.mesh.primitive_cube_add()
+        self.obj = bpy.context.object
+        self.mesh = self.obj.data
+        self.colors = self.mesh.color_attributes
+
+    def add(self, name="Col", kind="BYTE_COLOR", domain="CORNER"):
+        attr = self.colors.new(name, kind, domain)
+        for i, item in enumerate(attr.data):
+            if kind == "BYTE_COLOR":
+                item.color_srgb = (i / 32, 0.2, 0.5, 0.8)
+            else:
+                item.color = (i / 32, -0.25, 1.3, 0.7654321)
+        return self.read(name)
+
+    def read(self, name="Col"):
+        attr = self.colors[name]
+        field = "color" if attr.data_type == "FLOAT_COLOR" else "color_srgb"
+        return np.array([getattr(item, field)[:] for item in attr.data], dtype=np.float32)
+
+    def test_new_colors_override_previous_mesh_mode(self):
+        self.add()
+        self.assertEqual(data.editor_mode(self.mesh, "TEXTURE"), "VERTEX")
+        bpy.ops.livemat.blend_mode(mode="TEXTURE")
+        self.assertEqual(data.editor_mode(self.mesh, "VERTEX"), "TEXTURE")
+        bpy.ops.livemat.blend_mode(mode="VERTEX")
+
+    def test_no_initialization_or_shader_needed(self):
+        original = self.add()
+        self.assertEqual(data.color_name(self.mesh), "Col")
+        bpy.ops.livemat.blend_view(mode="COLORS")
+        bpy.ops.livemat.blend_start()
+        self.assertEqual(self.colors.keys(), ["Col"])
+        self.assertIsNone(self.obj.active_material)
+        self.assertIsNone(data.stack_for(self.mesh))
+        np.testing.assert_array_equal(original, self.read())
+
+    def test_reimported_mask_preview_and_fill(self):
+        import tempfile
+
+        original = self.add(data.FINAL)
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "mask.fbx")
+            bpy.ops.export_scene.fbx(filepath=path, use_selection=True)
+            before = set(bpy.data.objects)
+            bpy.ops.import_scene.fbx(filepath=path)
+            self.obj = next(o for o in bpy.data.objects if o not in before and o.type == "MESH")
+            bpy.context.view_layer.objects.active = self.obj
+            self.mesh = self.obj.data
+            self.colors = self.mesh.color_attributes
+        self.assertEqual(data.color_name(self.mesh), data.FINAL)
+        for mode in ("COLORS", "CHANNEL", "MATERIAL"):
+            bpy.ops.livemat.blend_view(mode=mode)
+            self.mesh.livemat_blend.channel = "A"
+            np.testing.assert_array_equal(original, self.read(data.FINAL))
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_fill(action="ERASE")
+        self.leave_edit()
+        after = self.read(data.FINAL)
+        np.testing.assert_array_equal(original[:, :3], after[:, :3])
+        self.assertEqual(np.count_nonzero(after[:, 3] == 0), 4)
+        bpy.ops.livemat.color_reset()
+        np.testing.assert_array_equal(original, self.read(data.FINAL))
+
+    def test_all_storage_formats(self):
+        for domain in ("POINT", "CORNER"):
+            for kind in ("BYTE_COLOR", "FLOAT_COLOR"):
+                with self.subTest(domain=domain, kind=kind):
+                    name = kind + domain
+                    original = self.add(name, kind, domain)
+                    bpy.ops.livemat.color_select(attribute=name)
+                    self.edit_select_faces([0])
+                    bpy.ops.livemat.blend_fill(action="SET")
+                    self.leave_edit()
+                    attr = self.colors[name]
+                    self.assertEqual((attr.domain, attr.data_type), (domain, kind))
+                    edited = self.read(name)
+                    changed = set(np.flatnonzero(edited[:, 0] != original[:, 0]))
+                    poly = self.mesh.polygons[0]
+                    self.assertEqual(changed, set(poly.vertices if domain == "POINT" else poly.loop_indices))
+                    np.testing.assert_array_equal(edited[:, 1:], original[:, 1:])
+                    data.active_layer(self.mesh).visible = False
+                    np.testing.assert_array_equal(original, self.read(name))
+                    data.active_layer(self.mesh).visible = True
+                    bpy.ops.livemat.color_reset(flatten=True)
+                    self.assertIsNone(data.active_layer(self.mesh))
+                    np.testing.assert_array_equal(edited, self.read(name))
+                    bpy.ops.livemat.color_reset(flatten=False)
+                    np.testing.assert_array_equal(original, self.read(name))
+
+    def test_independent_stacks_and_export_order(self):
+        from livemat.blend import fill_tool
+
+        original = self.add()
+        self.add("Wind")
+        default = self.colors.default_color_name
+        fill_tool.apply(self.mesh, [0], 0.7)
+        first = self.read()
+        bpy.ops.livemat.color_select(attribute="Wind")
+        self.assertIsNone(data.active_layer(self.mesh))
+        fill_tool.apply(self.mesh, [1], 0.3)
+        second = self.read("Wind")
+        bpy.ops.livemat.color_select(attribute="Col")
+        np.testing.assert_array_equal(first, self.read())
+        self.assertIsNotNone(data.active_layer(self.mesh))
+        bpy.ops.livemat.color_reset()
+        np.testing.assert_array_equal(original, self.read())
+        np.testing.assert_array_equal(second, self.read("Wind"))
+        self.assertEqual(self.colors.keys(), ["Col", "Wind"])
+        self.assertEqual(self.colors.default_color_name, default)
+
+    def test_preview_and_paint_names_are_not_reserved(self):
+        original = self.add(data.VIEW)
+        paint = self.add(data.PAINT)
+        bpy.ops.livemat.blend_view(mode="CHANNEL")
+        self.assertEqual(data.color_name(self.mesh), data.VIEW)
+        bpy.ops.livemat.blend_view(mode="MATERIAL")
+        bpy.ops.livemat.blend_brush()
+        bpy.ops.livemat.blend_paint_done()
+        np.testing.assert_array_equal(original, self.read(data.VIEW))
+        np.testing.assert_array_equal(paint, self.read(data.PAINT))
+        self.assertEqual(self.colors.keys(), [data.VIEW, data.PAINT])
+
+    def test_point_brush_and_restore(self):
+        from livemat.blend import paint
+
+        original = self.add("Tint", "FLOAT_COLOR", "POINT")
+        self.mesh.livemat_blend.channel = "A"
+        bpy.ops.livemat.blend_brush()
+        self.colors[data.PAINT].data[0].color_srgb = (1, 1, 1, 1)
+        self.assertTrue(paint.sync(self.mesh))
+        bpy.ops.livemat.blend_paint_done()
+        after = self.read("Tint")
+        np.testing.assert_array_equal(original[:, :3], after[:, :3])
+        self.assertEqual(after[self.mesh.loops[0].vertex_index, 3], 1.0)
+        self.assertEqual(np.count_nonzero(original[:, 3] != after[:, 3]), 1)
+        bpy.ops.livemat.color_reset()
+        np.testing.assert_array_equal(original, self.read("Tint"))
+
+    def test_unbaked_generator_and_safe_cleanup(self):
+        original = self.add()
+        other = self.add("LiveMat Bake", "FLOAT_COLOR")
+        bpy.ops.livemat.blend_layer_add(kind="GENERATOR", generator="AO")
+        np.testing.assert_array_equal(original, self.read())
+        data.active_layer(self.mesh).samples = 2
+        bpy.ops.livemat.blend_bake()
+        self.assertTrue(data.active_layer(self.mesh).baked)
+        np.testing.assert_array_equal(other, self.read("LiveMat Bake"))
+        bpy.ops.livemat.color_reset()
+        np.testing.assert_array_equal(original, self.read())
+
+    def test_switch_during_solo_and_restore_in_edit_mode(self):
+        original = self.add()
+        second = self.add("Wind")
+        self.edit_select_faces([0])
+        bpy.ops.livemat.blend_view(mode="CHANNEL")
+        bpy.ops.livemat.color_select(attribute="Wind")
+        bpy.ops.livemat.blend_fill(action="SET")
+        self.assertEqual(data.color_name(self.mesh), "Wind")
+        self.assertEqual(bpy.ops.livemat.color_reset(), {"FINISHED"})
+        self.assertEqual(bpy.context.mode, "EDIT_MESH")
+        bpy.ops.livemat.blend_view(mode="MATERIAL")
+        self.leave_edit()
+        np.testing.assert_array_equal(original, self.read())
+        np.testing.assert_array_equal(second, self.read("Wind"))
+        self.assertEqual(self.colors.active_color_name, "Wind")
+
+    def test_point_fbx(self):
+        self.add(domain="POINT")
+        passed, message = export.round_trip(bpy.context, self.obj)
+        self.assertTrue(passed, message)
+
+
 class FillTest(BlendTestBase):
     def test_set_on_faces_writes_raw_bytes_on_their_corners(self):
         self.edit_select_faces([0])
@@ -269,10 +444,13 @@ class ExportTest(BlendTestBase):
         old = obj.data.color_attributes.new("Col", "BYTE_COLOR", "POINT")
         for item in old.data:
             item.color_srgb = (0.25, 0.5, 0.75, 1.0)
-        data.composite_mesh(obj.data)  # an older color attribute stays first
+        obj.data.color_attributes.new(data.FINAL, "BYTE_COLOR", "CORNER")
+        obj.data.color_attributes.new("Tint", "FLOAT_COLOR", "POINT")
+        bpy.ops.livemat.color_select(attribute=data.FINAL)
         self.assertTrue(export.issues(obj.data))
         bpy.ops.livemat.blend_move_first()
         self.assertEqual(export.issues(obj.data), [])
+        self.assertEqual(obj.data.color_attributes.keys(), [data.FINAL, "Col", "Tint"])
         kept = obj.data.color_attributes["Col"]
         self.assertEqual(kept.domain, "POINT")
         self.assertEqual(tuple(round(v, 3) for v in kept.data[0].color_srgb), (0.251, 0.502, 0.749, 1.0))
@@ -859,6 +1037,23 @@ class BlendMaterialTest(BlendTestBase):
 
 class LiveBlendTest(BlendMaterialTest):
     """Blend materials follow their sources' edits without a manual update."""
+
+    def test_material_binds_selected_colors_explicitly(self):
+        colors = self.mesh.color_attributes
+        colors.new("Tint", "FLOAT_COLOR", "POINT")
+        bpy.ops.livemat.color_select(attribute="Tint")
+        bpy.ops.livemat.blend_material_create()
+        blend = self.obj.active_material
+        setup = blend.livemat_blend_material
+        self.assertEqual(setup.vertex_attribute, "Tint")
+        self.assertTrue(setup.vertex_float)
+        bpy.ops.livemat.color_select(attribute=data.FINAL)
+        node = next(n for n in blend.node_tree.nodes if n.bl_idname == "ShaderNodeVertexColor")
+        self.assertEqual(node.layer_name, "Tint")
+        bpy.ops.livemat.color_bind()
+        node = next(n for n in blend.node_tree.nodes if n.bl_idname == "ShaderNodeVertexColor")
+        self.assertEqual(node.layer_name, data.FINAL)
+        self.assertFalse(setup.vertex_float)
 
     def test_layer_group_ownership_and_rename(self):
         from livemat.blend import material

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 Tom Berczeller
 
-"""The Blend tab: a Vertex Blend / Mask Blend switch, the Blend material, the
+"""The Blend tab: a Vertex Colors / Mask Blend switch, the Blend material, the
 mask of the current mode and its export. Secondary options live in popovers."""
 
 import bpy
@@ -158,13 +158,14 @@ class LIVEMAT_PT_blend_export_options(_Popover, bpy.types.Panel):
 
 def _draw_switch(layout, mode):
     row = layout.row(align=True)
-    row.operator("livemat.blend_mode", text="Vertex Blend", icon="VPAINT_HLT", depress=mode == "VERTEX").mode = "VERTEX"
+    row.operator("livemat.blend_mode", text="Vertex Colors", icon="VPAINT_HLT", depress=mode == "VERTEX").mode = "VERTEX"
     row.operator("livemat.blend_mode", text="Mask Blend", icon="TPAINT_HLT", depress=mode == "TEXTURE").mode = "TEXTURE"
     gap(layout)
 
 
-def _draw_materials(layout, material, section, end_section):
-    body = section(layout, "Materials", "blend")
+def _draw_materials(layout, material, mesh, section, end_section):
+    selected = data.color_name(mesh)
+    body = section(layout, "Materials", "blend", closed=material is None and bool(selected))
     if body is None:
         return
     if material is None:
@@ -174,6 +175,11 @@ def _draw_materials(layout, material, section, end_section):
         end_section(body)
         return
     setup = material.livemat_blend_material
+    if setup.mask_source == "VERTEX":
+        body.label(text=f"Mask: {setup.vertex_attribute}", icon="VPAINT_HLT")
+        if selected and (selected != setup.vertex_attribute or
+                         setup.vertex_float != (mesh.color_attributes[selected].data_type == "FLOAT_COLOR")):
+            body.operator("livemat.color_bind", text="Use Selected Colors")
     from .. import thumbs
 
     # Like the Texture Sets list: the Base/R/G/B chip, then the material with its base color thumbnail.
@@ -227,8 +233,9 @@ def _draw_vertex(layout, context, mesh, section, end_section):
     tool = context.scene.livemat_blend_tool
     editing = context.mode == "EDIT_MESH"
 
-    if mesh.color_attributes.get(data.FINAL) is None:
-        body = section(layout, "Vertex Mask", "layers")
+    name = data.color_name(mesh)
+    if not name:
+        body = section(layout, "Vertex Colors", "layers", key="vertex_mask")
         if body is None:
             return
         row = body.row()
@@ -238,8 +245,17 @@ def _draw_vertex(layout, context, mesh, section, end_section):
         return
 
     # Channel and its layers
-    body = section(layout, "Vertex Mask", "layers")
+    body = section(layout, "Vertex Colors", "layers", key="vertex_mask")
     if body is not None:
+        attr = mesh.color_attributes[name]
+        row = labeled(body, "Attribute")
+        row.enabled = not state.painting
+        row.menu("LIVEMAT_MT_colors", text=name, icon="GROUP_VCOL")
+        kind = "Byte" if attr.data_type == "BYTE_COLOR" else "Float"
+        domain = "Point" if attr.domain == "POINT" else "Corner"
+        _hint(body, f"{kind} Color  /  {domain}")
+        if mesh.users > 1:
+            _hint(body, "Edits affect all users of this mesh", "LINKED")
         _draw_layers(body, context, mesh)
         end_section(body)
 
@@ -283,6 +299,7 @@ def _draw_brush(layout, tool):
 def _draw_layers(body, context, mesh):
     state = mesh.livemat_blend
     row = body.row(align=True)
+    row.enabled = not state.painting
     row.prop(state, "channel", expand=True, icon_only=True)  # the chips carry the letters
     row.separator()
     view = current_view(context, mesh)
@@ -290,22 +307,39 @@ def _draw_layers(body, context, mesh):
         row.operator("livemat.blend_view", text="", icon=icon, depress=view == mode).mode = mode
 
     channel = state.channel
+    stack = data.stack_for(mesh)
     row = body.row()
-    row.template_list(
-        "LIVEMAT_UL_blend_layers", channel, state, f"layers_{channel.lower()}", state, f"active_{channel.lower()}", rows=3
-    )
-    side = row.column(align=True)
-    side.menu("LIVEMAT_MT_blend_add_layer", text="", icon="ADD")
-    side.operator("livemat.blend_layer_remove", text="", icon="REMOVE")
-    side.separator()
-    side.operator("livemat.blend_layer_move", text="", icon="TRIA_UP").direction = "UP"
-    side.operator("livemat.blend_layer_move", text="", icon="TRIA_DOWN").direction = "DOWN"
+    if stack is not None and data.live_indices(mesh, channel):
+        row.template_list(
+            "LIVEMAT_UL_blend_layers", channel, stack, f"layers_{channel.lower()}", stack,
+            f"active_{channel.lower()}", rows=3
+        )
+        side = row.column(align=True)
+        side.enabled = not state.painting
+        side.menu("LIVEMAT_MT_blend_add_layer", text="", icon="ADD")
+        side.operator("livemat.blend_layer_remove", text="", icon="REMOVE")
+        side.separator()
+        side.operator("livemat.blend_layer_move", text="", icon="TRIA_UP").direction = "UP"
+        side.operator("livemat.blend_layer_move", text="", icon="TRIA_DOWN").direction = "DOWN"
+    else:
+        row.enabled = not state.painting
+        row.menu("LIVEMAT_MT_blend_add_layer", text="Add Layer", icon="ADD")
+    if stack and stack.flattened:
+        body.label(text="Flattened Colors", icon="LOCKED")
+    elif not data.is_generated(mesh):
+        body.label(text="Original Colors", icon="LOCKED")
     active = data.active_layer(mesh, channel)
     if active is not None:
         settings = _sub(body, f"{active.name} Settings", "layer_settings", "PROPERTIES")
         if settings is not None:
             _draw_layer_settings(settings, mesh, active)
-    split(body).prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
+    if stack and not stack.flattened and data.is_generated(mesh):
+        split(body).prop(state, "base", index=data.CHANNELS.index(channel), text="Empty Value", slider=True)
+    if stack and (stack.original or stack.flattened or any(data.all_layers(stack))):
+        row = body.row(align=True)
+        row.operator_context = "INVOKE_DEFAULT"
+        row.operator("livemat.color_reset", text="Restore Original", icon="LOOP_BACK").flatten = False
+        row.operator("livemat.color_reset", text="Flatten", icon="NLA").flatten = True
 
 
 def _draw_fill(body, tool, editing):
@@ -387,7 +421,7 @@ def _draw_mask(layout, context, obj, material, section, end_section):
         row.operator("livemat.blend_mask_done", icon="CHECKMARK")
     else:
         row = body.row()
-        row.enabled = obj.data.color_attributes.get(data.FINAL) is not None
+        row.enabled = bool(data.color_name(obj.data))
         row.operator("livemat.blend_mask_from_vertex", icon="VPAINT_HLT")
     brush_body = _sub(body, "Brush", "mask_brush", "BRUSH_DATA")
     if brush_body is not None:
@@ -405,11 +439,11 @@ def _draw_export(layout, mesh, material, mode, tool, section, end_section):
             row = body.row()
             row.alert = True
             row.label(text=problem, icon="ERROR")
-        if problems:
+        if export.can_move_first(mesh):
             body.operator("livemat.blend_move_first", icon="SORT_DESC")
         row = body.row(align=True)
         row.operator("livemat.blend_check", icon="EXPORT")
-        if not problems and mesh.color_attributes.get(data.FINAL) is not None:
+        if not problems and data.color_name(mesh):
             row.label(text="", icon="CHECKMARK")
     if material is not None:
         row = body.row(align=True)
@@ -427,13 +461,14 @@ def draw(layout, context, section, end_section):
         _hint(layout, "Select a mesh")
         return
     material = _blend_material(obj)
-    mode = material.livemat_blend_material.mask_source if material is not None else tool.mode
+    mode = (material.livemat_blend_material.mask_source if material is not None
+            else data.editor_mode(obj.data, tool.mode))
 
     _draw_switch(layout, mode)
-    _draw_materials(layout, material, section, end_section)
     if mode == "VERTEX":
         _draw_vertex(layout, context, obj.data, section, end_section)
-    else:
+    _draw_materials(layout, material, obj.data, section, end_section)
+    if mode == "TEXTURE":
         _draw_mask(layout, context, obj, material, section, end_section)
     _draw_export(layout, obj.data, material, mode, tool, section, end_section)
 

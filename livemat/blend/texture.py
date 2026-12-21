@@ -142,13 +142,13 @@ def leave_painting(context, material):
         bpy.ops.object.mode_set(mode="EDIT")
 
 
-# Vertex Blend -> Mask Blend
+# Vertex Colors -> Mask Blend
 
 
 def bake_vertex(context, material, obj):
     """The mesh's vertex mask baked through the UVs, exactly, as a (size, size, 4) array."""
     mesh = obj.data
-    if mesh.color_attributes.get(data.FINAL) is None:
+    if not data.color_name(mesh):
         raise generators.BakeError("This mesh has no vertex mask to bake")
     if not mesh.uv_layers:
         raise generators.BakeError("The mesh needs a UV map")
@@ -183,13 +183,16 @@ def _bake_channel(context, obj, material, channel, target):
     tree = bake.node_tree
     tree.nodes.clear()
     g = _Graph(tree)
-    attribute = g.new("ShaderNodeVertexColor", 0, layer_name=data.FINAL)
+    source = obj.data.color_attributes[data.color_name(obj.data)]
+    attribute = g.new("ShaderNodeVertexColor", 0, layer_name=source.name)
     if channel == "A":
         value = attribute.outputs["Alpha"]
     else:
         split = g.new("ShaderNodeSeparateColor", 1)
         g.links.new(attribute.outputs["Color"], split.inputs["Color"])
-        value = _srgb_encode(g, split.outputs["RGB".index(channel)], 2)
+        value = split.outputs["RGB".index(channel)]
+        if source.data_type == "BYTE_COLOR":
+            value = _srgb_encode(g, value, 2)
     emission = g.new("ShaderNodeEmission", 6)
     g.links.new(value, emission.inputs["Color"])
     output = g.new("ShaderNodeOutputMaterial", 7)

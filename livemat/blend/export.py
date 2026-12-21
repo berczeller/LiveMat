@@ -21,46 +21,60 @@ _TRACKED = ("objects", "meshes", "materials", "images", "collections", "actions"
 
 
 def issues(mesh):
-    """Plain-language problems that would keep the mask from reaching the engine."""
-    colors = mesh.color_attributes
-    final = colors.get(data.FINAL)
-    if final is None:
-        return ["This mesh has no Blend mask yet"]
+    target = data.color_name(mesh)
+    if not target:
+        return ["This mesh has no color attributes"]
+    state = mesh.livemat_blend
     found = []
-    order = [a.name for a in colors]
-    if colors.get(data.VIEW) is not None:
-        found.append("Channel view is on, and its temporary colors would be exported too. Switch to Material view")
-    if colors.get(data.PAINT) is not None:
-        found.append("A Paint layer is open. Press Done so its temporary colors aren't exported")
-    first = next(name for name in order if name not in data.TEMPORARY)
-    if first != data.FINAL:
-        found.append(f"{first} is exported before {data.FINAL}, so the engine would read that one")
-    if final.data_type != "BYTE_COLOR" or final.domain != "CORNER":
-        found.append(f"{data.FINAL} isn't a corner byte color anymore")
+    if state.view_name:
+        found.append("Channel view is on. Switch to Material view before export")
+    if state.painting:
+        found.append("Press Done to finish painting before export")
+    first = data.color_names(mesh)[0]
+    if first != target:
+        found.append(f"{first} exports before {target}")
     return found
 
 
-def move_first(mesh):
-    """Recreate the other color attributes after the mask, keeping their data, so it exports first."""
+def can_move_first(mesh):
     colors = mesh.color_attributes
-    if colors.get(data.FINAL) is None:
+    target = data.color_name(mesh)
+    state = mesh.livemat_blend
+    return bool(target and not state.view_name and not state.painting and colors[0].name != target)
+
+
+def move_first(mesh):
+    """Move the selected set to the front while keeping the others in relative order."""
+    if not can_move_first(mesh):
         return []
-    active = colors.active_color_name
-    moved = []
-    for attribute in [a for a in colors if a.name != data.FINAL and a.name not in data.TEMPORARY]:
-        name, kind, domain = attribute.name, attribute.data_type, attribute.domain
-        values = np.zeros(len(attribute.data) * 4, dtype=np.float32)
-        # Raw bytes for byte colors, linear floats for float colors: both round-trip exactly.
+    colors = mesh.color_attributes
+    target = data.color_name(mesh)
+    default = colors.default_color_name
+    order = data.color_names(mesh)
+    moved = [name for name in order if name != target]
+    for name in moved:
+        attr = colors[name]
+        kind, domain = attr.data_type, attr.domain
+        values = np.empty(len(attr.data) * 4, dtype=np.float32)
         prop = "color_srgb" if kind == "BYTE_COLOR" else "color"
-        attribute.data.foreach_get(prop, values)
-        colors.remove(attribute)
+        attr.data.foreach_get(prop, values)
+        colors.remove(attr)
         copy = colors.new(name, kind, domain)
         copy.data.foreach_set(prop, values)
-        moved.append(name)
-    if active and colors.get(active) is not None:
-        colors.active_color = colors[active]
-    colors.render_color_index = list(colors).index(colors[data.FINAL])
+    data.make_active(mesh, target)
+    if default in colors:
+        colors.default_color_name = default
     return moved
+
+
+def _corners(mesh, attr):
+    values = np.empty(len(attr.data) * 4, dtype=np.float32)
+    attr.data.foreach_get("color_srgb", values)
+    if attr.domain == "POINT":
+        vertices = np.empty(len(mesh.loops), dtype=np.int32)
+        mesh.loops.foreach_get("vertex_index", vertices)
+        values = values.reshape(-1, 4)[vertices].ravel()
+    return values
 
 
 def round_trip(context, obj):
@@ -69,15 +83,15 @@ def round_trip(context, obj):
     Returns (passed, message). Leaves the scene as it was.
     """
     mesh = obj.data
-    if mesh.color_attributes.get(data.FINAL) is None:
+    target = data.color_name(mesh)
+    if not target:
         return False, "This mesh has no Blend mask yet"
     # The export applies modifiers (Triangulate, Mirror, Bevel...), so compare with the evaluated mesh.
     evaluated = obj.evaluated_get(context.evaluated_depsgraph_get()).data
-    final = evaluated.color_attributes.get(data.FINAL)
+    final = evaluated.color_attributes.get(target)
     if final is None:
-        return False, f"A modifier on {obj.name} removes the {data.FINAL} attribute"
-    expected = np.zeros(len(final.data) * 4, dtype=np.float32)
-    final.data.foreach_get("color_srgb", expected)
+        return False, f"A modifier on {obj.name} removes the {target} attribute"
+    expected = _corners(evaluated, final)
 
     view_layer = context.view_layer
     selected = [o for o in view_layer.objects if o.select_get()]
@@ -96,10 +110,7 @@ def round_trip(context, obj):
         if not imported or not imported[0].data.color_attributes:
             return False, "The exported FBX has no vertex colors"
         first = imported[0].data.color_attributes[0]
-        got = np.zeros(len(first.data) * 4, dtype=np.float32)
-        first.data.foreach_get("color_srgb", got)
-        if first.domain != "CORNER":
-            got = None  # a point-domain first set can't be the corner mask
+        got = _corners(imported[0].data, first)
         name = first.name
     finally:
         for collection in reversed(_TRACKED):
@@ -117,12 +128,14 @@ def round_trip(context, obj):
         except OSError:
             pass
 
-    if name != data.FINAL or got is None:
-        return False, f"The engine would read {name}, not {data.FINAL}"
+    if name != target:
+        return False, f"The engine would read {name}, not {target}"
+    if not np.isfinite(expected).all() or np.any((expected < 0) | (expected > 1)):
+        return False, "Float colors exceed the 0 to 1 range of this FBX check"
     # Compare per channel as byte histograms: the importer may number corners differently.
     for channel in range(4):
         a = np.bincount(np.rint(expected[channel::4] * 255).astype(int), minlength=256)
         b = np.bincount(np.rint(got[channel::4] * 255).astype(int), minlength=256)
         if not np.array_equal(a, b):
             return False, f"Channel {data.CHANNELS[channel]} changes on export"
-    return True, f"Unity and Unreal read {data.FINAL} as vertex colors, values unchanged"
+    return True, f"{target} is first in the FBX and matches at 8-bit precision"

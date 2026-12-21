@@ -17,7 +17,7 @@ from .. import icons
 from . import brush, composite, data
 
 BLEND_MODES = [
-    ("VERTEX", "Vertex Blend", "Blend by the mesh's vertex colors: R, G, B pick the layers, A is ambient occlusion", "VPAINT_HLT", 0),
+    ("VERTEX", "Vertex Colors", "Inspect and edit mesh color attributes", "VPAINT_HLT", 0),
     ("TEXTURE", "Mask Blend", "Blend by a packed RGBA mask texture on the UVs: R, G, B pick the layers, A is ambient occlusion", "TPAINT_HLT", 1),
 ]
 
@@ -26,14 +26,9 @@ _channel_items = []  # kept alive: Blender doesn't copy enum item strings
 
 
 def _channels(_self, _context):
-    tips = {
-        "R": "Red: mask of the R layer",
-        "G": "Green: mask of the G layer, over R",
-        "B": "Blue: mask of the B layer, over R and G",
-        "A": "Alpha: ambient occlusion (1 is unoccluded)",
-    }
+    tips = dict(R="Red", G="Green", B="Blue", A="Alpha")
     _channel_items[:] = [
-        (key, "AO" if key == "A" else key, tips[key], icons.get(f"channel_{key.lower()}"), number)
+        (key, key, tips[key], icons.get(f"channel_{key.lower()}"), number)
         for number, key in enumerate(data.CHANNELS)
     ]
     return _channel_items
@@ -51,15 +46,16 @@ def _export_presets():
 
 def _recomposite(self, _context):
     mesh = self.id_data
-    # Only meshes that already have a mask: setting a value elsewhere mustn't create one.
-    if isinstance(mesh, bpy.types.Mesh) and data.FINAL in mesh.color_attributes:
-        data.composite_mesh(mesh)
+    if isinstance(mesh, bpy.types.Mesh) and data.color_name(mesh):
+        stack = data.stack_for(mesh)
+        if stack is not None and (self == stack or any(layer == self for layer in data.all_layers(stack))):
+            data.composite_mesh(mesh)
 
 
 def _channel_changed(self, context):
     if self.view_channel:
-        self.view_channel = self.channel  # the grayscale view follows the picked channel
-    _recomposite(self, context)
+        self.view_channel = self.channel
+        data.preview(self.id_data)
 
 
 LAYER_KINDS = (
@@ -130,7 +126,30 @@ def _set_clicked(self, context):
         selection.restore(self.id_data, self.sets[self.active_set], extend=False)
 
 
+class LiveMatColorStack(bpy.types.PropertyGroup):
+    original: StringProperty()
+    flattened: StringProperty()
+    layers_r: CollectionProperty(type=LiveMatBlendLayer)
+    layers_g: CollectionProperty(type=LiveMatBlendLayer)
+    layers_b: CollectionProperty(type=LiveMatBlendLayer)
+    layers_a: CollectionProperty(type=LiveMatBlendLayer)
+    active_r: IntProperty()
+    active_g: IntProperty()
+    active_b: IntProperty()
+    active_a: IntProperty()
+
+
 class LiveMatBlendMesh(bpy.types.PropertyGroup):
+    # Keep the original fields for LiveMat Blend stacks saved by earlier versions.
+    stacks: CollectionProperty(type=LiveMatColorStack)
+    original: StringProperty()
+    flattened: StringProperty()
+    created: BoolProperty()
+    preferred_mode: StringProperty()
+    view_name: StringProperty()
+    paint_name: StringProperty()
+    view_target: StringProperty()
+    paint_target: StringProperty()
     channel: EnumProperty(name="Channel", items=_channels, default=0, update=_channel_changed)
     painting: StringProperty()  # uid of the Paint layer being painted, empty otherwise
     view_channel: StringProperty()  # the channel shown in grayscale, empty when not isolating
@@ -357,6 +376,8 @@ class LiveMatBlendMaterial(bpy.types.PropertyGroup):
         name="AO", default=1.0, min=0.0, max=1.0, subtype="FACTOR", update=_rebuild_material,
         description="How much the alpha channel's ambient occlusion darkens the result",
     )
+    vertex_attribute: StringProperty(name="Color Attribute", default=data.FINAL, update=_rebuild_material)
+    vertex_float: BoolProperty(name="Linear Float", update=_rebuild_material)
     mask_source: EnumProperty(name="Blend Mode", items=BLEND_MODES, default="VERTEX", update=_rebuild_material)
     mask_image: PointerProperty(
         type=bpy.types.Image, name="Packed Mask", update=_rebuild_material,
@@ -376,7 +397,7 @@ class LiveMatBlendMaterial(bpy.types.PropertyGroup):
     painting: StringProperty()  # channel being painted in Texture Paint, empty otherwise
 
 
-_classes = (LiveMatBlendLayer, LiveMatSelectionSet, LiveMatBlendMesh, LiveMatBlendTool, LiveMatBlendMaterial)
+_classes = (LiveMatBlendLayer, LiveMatSelectionSet, LiveMatColorStack, LiveMatBlendMesh, LiveMatBlendTool, LiveMatBlendMaterial)
 
 
 def register():

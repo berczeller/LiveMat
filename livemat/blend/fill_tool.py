@@ -170,6 +170,7 @@ def apply(mesh, polygons, value, clear=False):
         index = np.asarray(corners, dtype=np.int64)
         stored[index, 0] = 0.0 if clear else value
         stored[index, 1] = 0.0 if clear else 1.0
+        data.spread_points(acc, stored, index)
         acc.write_layer(name, stored)
     data.composite_mesh(mesh)
     return len(polygons)
@@ -215,7 +216,7 @@ class LIVEMAT_OT_blend_polygon_fill(bpy.types.Operator):
             cls.poll_message_set("Works on a mesh in Edit Mode, in the 3D Viewport")
             return False
         mesh = obj.data
-        return data.FINAL in mesh.color_attributes or bmesh.from_edit_mesh(mesh).loops.layers.color.get(data.FINAL) is not None
+        return bool(data.color_name(mesh))
 
     def invoke(self, context, _event):
         # The button lives in the sidebar: work in the viewport's own region, not the panel's.

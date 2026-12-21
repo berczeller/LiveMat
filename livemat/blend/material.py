@@ -11,7 +11,7 @@ that outputs its surface (base color, metallic, roughness, normal, height,
 alpha, emission). The Blend material mixes those properties layer by layer,
 then feeds one Principled BSDF, as engine shaders do.
 
-The mask comes from the mesh's vertex colors (Vertex Blend) or from one
+The mask comes from the mesh's vertex colors (Vertex Colors) or from one
 packed RGBA texture on the UVs (Mask Blend), optionally with a macro normal
 map on the same UVs.
 
@@ -345,23 +345,30 @@ def _mask_channels(g, setup):
             macro = normal_map.outputs["Normal"]
         return channels, macro
 
-    mask = g.new("ShaderNodeVertexColor", 0, layer_name=data.FINAL)
+    mask = g.new("ShaderNodeVertexColor", 0, layer_name=setup.vertex_attribute)
     mask.label = "Blend Mask"
     split = g.new("ShaderNodeSeparateColor", 1)
     g.links.new(mask.outputs["Color"], split.inputs["Color"])
-    channels = {
-        "R": _srgb_encode(g, split.outputs["Red"], 2),
-        "G": _srgb_encode(g, split.outputs["Green"], 2),
-        "B": _srgb_encode(g, split.outputs["Blue"], 2),
-        "A": mask.outputs["Alpha"],  # alpha is stored linear
-    }
+    channels = {"A": mask.outputs["Alpha"]}
+    for key, label in zip("RGB", ("Red", "Green", "Blue")):
+        value = split.outputs[label]
+        channels[key] = value if setup.vertex_float else _srgb_encode(g, value, 2)
     return channels, None
+
+
+def bind_colors(material, mesh):
+    setup = material.livemat_blend_material
+    name = data.color_name(mesh)
+    if name:
+        setup.vertex_attribute = name
+        setup.vertex_float = mesh.color_attributes[name].data_type == "FLOAT_COLOR"
 
 
 def create(obj, mode="VERTEX"):
     """A Blend material based on obj's active material, assigned in its place."""
     base = obj.active_material
     material = bpy.data.materials.new(f"{base.name} Blend" if base else "Blend")
+    bind_colors(material, obj.data)
     material[TAG] = True
     material.livemat_blend_material.mask_source = mode
     material.livemat_blend_material.base = base if is_source(base) else None  # builds through its update

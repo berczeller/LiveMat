@@ -113,8 +113,8 @@ def cycles_bake(context, obj, generator, distance, samples, only_local):
         attribute.data.foreach_get("color", values)
         return values[0::4].copy()
     finally:
-        if attribute is not None and mesh.color_attributes.get(_BAKE) is not None:
-            mesh.color_attributes.remove(mesh.color_attributes[_BAKE])
+        if attribute is not None:
+            mesh.color_attributes.remove(attribute)
         if saved["appended"]:
             mesh.materials.pop()
         else:
@@ -150,6 +150,10 @@ def bake(context, obj, layer):
         raw = cycles_bake(context, obj, layer.generator, layer.distance, layer.samples, layer.only_local)
     with data.access(mesh) as acc:
         stored = acc.read_layer(data.layer_attribute(layer.uid))
+        if data.is_point(mesh):
+            vertices = acc.vertices()
+            counts = np.bincount(vertices)
+            raw = (np.bincount(vertices, weights=raw) / np.maximum(counts, 1))[vertices]
         stored[:, 2] = raw
         acc.write_layer(data.layer_attribute(layer.uid), stored)
     layer.baked = True

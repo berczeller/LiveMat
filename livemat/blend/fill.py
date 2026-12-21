@@ -150,6 +150,7 @@ def apply(context, mesh, action, value=1.0):
         index = np.asarray(corners, dtype=np.int64)
         stored[index, 0] = values
         stored[index, 1] = coverage
+        data.spread_points(acc, stored, index)
         acc.write_layer(name, stored)
     data.composite_mesh(mesh, bm)
     verb = {"SET": "Set", "ERASE": "Erased", "CLEAR": "Cleared", "RANDOMIZE": "Randomized"}[action]
