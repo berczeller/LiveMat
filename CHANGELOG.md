@@ -4,6 +4,22 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+### Added
+- Refresh the active material, materials on selected objects or just the textures that changed on disk.
+- The inspector shows which textures are edited, packed, missing or out of date.
+- Large builds and refreshes show progress. Press Esc to stop and use Undo to revert completed work.
+- Performance Diagnostics prints timings and image counts to Blender's system console.
+
+### Changed
+- Refresh scans each shared folder once per preset and subfolder setting. Builds reuse an image index, and Blend materials share layer updates.
+- Auto Reload waits for a batch of changed files to settle before updating the viewport.
+
+### Fixed
+- Refresh and Auto Reload preserve unsaved image edits and packed textures. Force Reload All asks before discarding edits.
+- Blend preserves unrelated node groups with matching names and follows changes to interpolation, projection, extension and mapping type.
+
 ## [0.7.0] - 2026-12-10
 
 ### Added

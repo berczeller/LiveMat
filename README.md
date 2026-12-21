@@ -1,6 +1,6 @@
 # LiveMat
 
-![Blender](https://img.shields.io/badge/Blender-5.2%2B-7fd3ff?style=flat-square) ![Type](https://img.shields.io/badge/Blender-extension-ff8fa3?style=flat-square) ![Python](https://img.shields.io/badge/Python-3.13-c4a7ff?style=flat-square) ![Version](https://img.shields.io/badge/version-0.7.0-ffc36b?style=flat-square) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6fd6a0?style=flat-square)
+![Blender](https://img.shields.io/badge/Blender-5.2%2B-7fd3ff?style=flat-square) ![Type](https://img.shields.io/badge/Blender-extension-ff8fa3?style=flat-square) ![Python](https://img.shields.io/badge/Python-3.13-c4a7ff?style=flat-square) ![Version](https://img.shields.io/badge/version-0.8.0-ffc36b?style=flat-square) ![License](https://img.shields.io/badge/license-GPL--3.0--or--later-6fd6a0?style=flat-square)
 
 ---
 
@@ -18,7 +18,7 @@ Texture sets from Substance 3D Painter, Designer and game pipelines never come i
 - A Unity-style material inspector with a texture picker on each thumbnail, per-channel routing for packed maps, and tint, metallic, smoothness and strength sliders under each map.
 - A detail normal slot on every preset, with its own strength and tiling.
 - **Baked For** picks per-pixel tangents (Blender, Unreal Engine, Unity HDRP) or per-vertex ones (Unity Built-in and URP, xNormal).
-- **Refresh** reloads textures from disk and **Auto** reloads them while you paint.
+- **Refresh** picks up new maps. **Auto Reload** updates changed files while you work. Both preserve unsaved edits and packed textures.
 - **Neutral View** switches to a neutral view transform for side-by-side checks with Painter, and back.
 - Existing node setups are kept in a frame, never deleted, unless **Rebuild** is on.
 - Thumbnails for TGA and other formats Blender doesn't preview.
@@ -58,10 +58,10 @@ Every preset also takes a detail normal (`_detail_normal`, `_detail_nrm`, `_deta
 
 ## Install
 
-1. Download `LiveMat-0.7.0.zip` from the [latest release](https://github.com/berczeller/LiveMat/releases/latest).
+1. Download `LiveMat-0.8.0.zip` from the [latest release](https://github.com/berczeller/LiveMat/releases/latest).
 2. In Blender, open **Edit > Preferences > Get Extensions**, then **Install from Disk** in the top-right menu, and pick the zip.
 
-GitHub's automatic "Source code" archives are not installable add-ons. Use the `LiveMat-0.7.0.zip` asset.
+GitHub's automatic "Source code" archives are not installable add-ons. Use the `LiveMat-0.8.0.zip` asset.
 
 ## Usage
 
@@ -76,7 +76,8 @@ Open the sidebar (`N`) in the 3D Viewport or the Shader Editor and go to the **L
 
 ## Known limits
 
-- Blender never re-reads an image by itself. After exporting from Painter again, press **Refresh** or turn on **Auto**. New maps only show up with **Refresh**.
+- Open the menu beside **Refresh** to update the active material, selected objects or modified textures. Shared images update everywhere. **Force Rebuild** rebuilds LiveMat nodes. **Force Reload All** discards unsaved edits to external LiveMat images after confirmation.
+- Check texture status in the inspector. Press Esc to stop a large build or refresh, then use Undo to revert completed work. Enable **Performance Diagnostics** in Options for timings in Blender's system console.
 - Unity and Unreal read only the first color set of an FBX. The **Export** section warns when another color attribute would go first, and **Export the Mask First** fixes it.
 - Blend layers and saved selections are hidden attributes that FBX doesn't export. Only the combined **LiveMat Blend** color attribute is exported.
 - Per-vertex tangents are stored in a `.livemat_bitangent` attribute that FBX doesn't export either. N-gons are triangulated on a temporary copy for it, so the mesh doesn't change.
