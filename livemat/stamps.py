@@ -12,7 +12,7 @@ import os
 
 import bpy
 
-_loaded = {}  # image name -> stamp of its file when the image was (re)loaded
+_loaded = {}  # session ID -> stamp of its file when the image was (re)loaded
 
 
 def file_stamp(path):
@@ -31,21 +31,25 @@ def image_stamp(image):
     return file_stamp(path)
 
 
-def remember(image):
-    """Record the file as it is now, right after loading or reloading `image`."""
-    _loaded[image.name] = image_stamp(image)
+def remember(image, stamp=None):
+    _loaded[image.session_uid] = image_stamp(image) if stamp is None else stamp
 
 
-def baseline(image):
-    """Record `image` the first time it's seen. Files open fresh, so that's the best guess."""
-    if image.name not in _loaded:
-        remember(image)
-
-
-def changed(image):
-    """True when the file on disk differs from the one `image` was loaded from."""
+def inspect(image, *, baseline=False):
+    """Read the file once and distinguish unknown images from unchanged files."""
+    if image.is_dirty:
+        return "Edited", None
+    if image.packed_file:
+        return "Packed", None
+    if image.source not in {"FILE", "TILED"} or not image.filepath:
+        return "Local", None
     stamp = image_stamp(image)
-    return stamp is not None and image.name in _loaded and stamp != _loaded[image.name]
+    uid = image.session_uid
+    if baseline:
+        _loaded.setdefault(uid, stamp)
+    if stamp is None or (image.source == "TILED" and (not stamp or None in stamp)):
+        return "Missing", stamp
+    return ("Current" if _loaded.get(uid) == stamp else "Modified"), stamp
 
 
 def forget_all():

@@ -88,7 +88,7 @@ def draw_source(layout, props):
                 _draw_source_row(more, source, index)
 
     stale = watch.stale_count()
-    if stale and not props.auto_reload:
+    if stale:
         problem(body, f"{plural(stale, 'texture')} changed on disk").operator("livemat.refresh", text="Refresh")
     gap(body)
     row = labeled(body, "")
@@ -102,8 +102,11 @@ def draw_source(layout, props):
         col.prop(props, "create_missing", text="Create Missing")
         col.prop(props, "rebuild", text="Clean Rebuild")
         col.prop(props, "auto_reload", text="Auto Reload")
+        col.prop(props, "diagnostics")
         row = labeled(options, "")
+        row.operator_context = "INVOKE_DEFAULT"
         row.operator("livemat.refresh", icon="FILE_REFRESH")
+        row.operator_menu_enum("livemat.refresh", "scope", text="", icon="DOWNARROW_HLT")
         row.operator("livemat.authoring_view", text="Neutral View", icon="HIDE_OFF", depress=props.authoring_view)
 
 
@@ -240,6 +243,8 @@ def draw_material(layout, material, key="inspector"):
             header, card = body.panel(f"livemat_{key}_slot_{slot.id}", default_closed=image is None)
             shown = bpy.path.basename(image.filepath) if image is not None and image.filepath else None
             header.label(text=f"{slot.label}  ·  {shown}" if shown else slot.label)
+            if image is not None:
+                header.label(text=watch.status(image))
             if card is not None:
                 draw_slot(card.column(), material, slot, node, items.get(slot.id), group_node)
 

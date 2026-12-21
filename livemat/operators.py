@@ -3,6 +3,7 @@
 
 import json
 import os
+from time import perf_counter
 from collections import Counter
 
 import bpy
@@ -275,7 +276,7 @@ def rescan_for(props, index):
     return next((item for item in same if item.material == material), same[0] if same else None)
 
 
-def build_item(props, item, *, create):
+def build_item(props, item, *, create, images=None):
     """Build one scanned set into its material. Returns the material, or None when skipped."""
     material = item.material
     if material is None:
@@ -286,7 +287,7 @@ def build_item(props, item, *, create):
     preset = registry.get(item.preset or props.scanned_preset)
     refresh.set_cleared(material, ())
     builder.build_material(
-        material, item.texture_set(), preset, rebuild=props.rebuild, folder=item.folder or props.scanned_folder
+        material, item.texture_set(), preset, rebuild=props.rebuild, folder=item.folder or props.scanned_folder, images=images
     )
     material["livemat_recursive"] = props.recursive
     if tangents.per_vertex(material):
@@ -315,7 +316,84 @@ class LIVEMAT_OT_scan(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class LIVEMAT_OT_build(bpy.types.Operator):
+class _Batch:
+    """Keep scripted calls synchronous. Large interactive jobs yield between items."""
+    def invoke(self, context, event):
+        self._interactive = True
+        return self.execute(context)
+
+    def start(self, context, items, work):
+        self._wm = context.window_manager
+        self._total = max(1, len(items))
+        self._wm.progress_begin(0, self._total)
+        self._items = iter(items)
+        self._work = work
+        self._done = 0
+        self._timer = None
+        if getattr(self, "_interactive", False) and len(items) >= 10 and context.window:
+            self._timer = self._wm.event_timer_add(0.02, window=context.window)
+            self._wm.modal_handler_add(self)
+            context.workspace.status_text_set("LiveMat: Esc to stop after the current item")
+            return {"RUNNING_MODAL"}
+        try:
+            for item in self._items:
+                self.step(item)
+        finally:
+            self.cleanup(context)
+        return self.finish()
+
+    def step(self, item):
+        self._work(item)
+        self._done += 1
+        self._wm.progress_update(self._done)
+        if self._timer:
+            bpy.context.workspace.status_text_set(f"LiveMat {self._done}/{self._total}   Esc to stop")
+
+    def cleanup(self, context):
+        if self._timer:
+            self._wm.event_timer_remove(self._timer)
+            self._timer = None
+            context.workspace.status_text_set(None)
+        self._wm.progress_end()
+        self._work = None
+
+    def cancel(self, context):
+        self.cleanup(context)
+
+    def modal(self, context, event):
+        if event.type == "ESC":
+            self.cleanup(context)
+            self.report({"WARNING"}, f"Stopped after {self._done} items. Undo to revert completed work")
+            return self.finish()
+        if event.type == "TIMER":
+            deadline = perf_counter() + 0.012
+            try:
+                while self._done < self._total:
+                    self.step(next(self._items))
+                    if perf_counter() >= deadline:
+                        break
+            except Exception:
+                self.cleanup(context)
+                raise
+            if self._done == self._total:
+                self.cleanup(context)
+                return self.finish()
+        return {"RUNNING_MODAL"}
+
+    def begin_batch(self, props):
+        self._started = perf_counter()
+        self._diagnostics = props.diagnostics
+        self._images = builder.ImageIndex() if getattr(self, "scope", "") not in {"FORCE", "MODIFIED"} else None
+
+    def timing(self, extra=""):
+        if self._diagnostics:
+            elapsed = (perf_counter() - self._started) * 1000
+            images = (f", {self._images.loaded} images loaded, {self._images.reused} reused"
+                      if self._images else "")
+            print(f"LiveMat {self.bl_label}: {elapsed:.1f} ms, {self._done} items{images}{extra}")
+
+
+class LIVEMAT_OT_build(_Batch, bpy.types.Operator):
     bl_idname = "livemat.build"
     bl_label = "Build Materials"
     bl_description = "Build materials from the scanned texture sets"
@@ -325,6 +403,7 @@ class LIVEMAT_OT_build(bpy.types.Operator):
 
     def execute(self, context):
         props = context.scene.livemat
+        self.begin_batch(props)
         # Always scan first: building from an old scan would drop maps exported since.
         try:
             item = rescan_for(props, self.index)
@@ -340,18 +419,23 @@ class LIVEMAT_OT_build(bpy.types.Operator):
         else:
             items, create = [i for i in props.sets if i.include], props.create_missing
 
-        built, failed = 0, []
-        for item in items:
-            try:
-                if build_item(props, item, create=create):
-                    built += 1
-            except (RuntimeError, TypeError) as error:  # unreadable file, linked material, odd color config
-                failed.append(f"{item.name}: {error}")
+        self._built, self._failed = 0, []
 
-        for message in failed:
+        def work(item):
+            try:
+                if build_item(props, item, create=create, images=self._images):
+                    self._built += 1
+            except (RuntimeError, TypeError) as error:
+                self._failed.append(f"{item.name}: {error}")
+
+        return self.start(context, items, work)
+
+    def finish(self):
+        for message in self._failed:
             self.report({"WARNING"}, message)
-        self.report({"INFO"}, f"Built {plural(built, 'material')}")
-        return {"FINISHED"} if built or not failed else {"CANCELLED"}
+        self.timing()
+        self.report({"INFO"}, f"Built {plural(self._built, 'material')}")
+        return {"FINISHED"} if self._built or not self._failed else {"CANCELLED"}
 
 
 class LIVEMAT_OT_assign(bpy.types.Operator):
@@ -489,49 +573,89 @@ class LIVEMAT_OT_switch_preset(bpy.types.Operator):
         return {"FINISHED"}
 
 
-class LIVEMAT_OT_refresh(bpy.types.Operator):
+class LIVEMAT_OT_refresh(_Batch, bpy.types.Operator):
     bl_idname = "livemat.refresh"
     bl_label = "Refresh"
-    bl_description = (
-        "Reload every LiveMat texture from disk and add maps that appeared in the material folders"
-    )
+    bl_description = "Update maps and reload changed files. Shared images update for all their users"
     bl_options = {"REGISTER", "UNDO"}
 
-    def execute(self, _context):
-        materials = refresh.livemat_materials()
-        if not materials:
-            self.report({"INFO"}, "No LiveMat materials in this file")
-            return {"CANCELLED"}
-        actions.forget_folders()
-        updated, missing, no_tangents = 0, 0, set()
-        for material in materials:
-            try:
-                rebuilt, gone = refresh.update_material(material)
-            except (RuntimeError, TypeError) as error:
-                self.report({"WARNING"}, f"{material.name}: {error}")
-                continue
-            updated += rebuilt
-            missing += len(gone)
-            if tangents.per_vertex(material):
-                # Meshes may have been edited since their bitangents were written.
-                no_tangents.update(tangents.update_users(material))
-        images = refresh.livemat_images(materials)
-        reloaded = refresh.reload_images(images)
-        from .blend import material as blend_material
+    scope: EnumProperty(items=[
+        ("ALL", "Refresh All", "Look for new maps and reload changed files"),
+        ("ACTIVE", "Active Material", "Refresh the active material or its Blend sources"),
+        ("SELECTED", "Selected Objects", "Refresh materials on selected objects"),
+        ("MODIFIED", "Modified Textures", "Reload changed files without scanning folders"),
+        ("REBUILD", "Force Rebuild", "Rebuild LiveMat nodes and Blend materials"),
+        ("FORCE", "Force Reload All", "Discard unsaved edits to all external LiveMat images"),
+    ], options={"SKIP_SAVE"})
 
-        blend_material.rebuild_all()  # Blend materials copy their sources' nodes
-        watch.clear_stale()
-        thumbs.forget(bpy.path.abspath(i.filepath) for i in images)
+    def invoke(self, context, event):
+        self._interactive = True
+        if self.scope == "FORCE":
+            return context.window_manager.invoke_confirm(
+                self, event, title="Discard unsaved edits to all external LiveMat images?",
+                confirm_text="Discard and Reload", icon="WARNING")
+        return self.execute(context)
+
+    def execute(self, context):
+        if watch.busy():
+            self.report({"WARNING"}, "Wait for rendering or baking to finish")
+            return {"CANCELLED"}
+        materials = refresh.livemat_materials()
+        if self.scope in {"ACTIVE", "SELECTED"}:
+            from .blend.live import blends_by_source
+
+            targets = ({getattr(context.object, "active_material", None)} if self.scope == "ACTIVE"
+                       else {slot.material for obj in context.selected_objects for slot in obj.material_slots})
+            targets.update(source for source, users in blends_by_source().items() if targets.intersection(users))
+            materials = [m for m in materials if m in targets]
+        if not materials:
+            self.report({"INFO"}, "No LiveMat materials in this scope")
+            return {"CANCELLED"}
+        self.begin_batch(context.scene.livemat)
+        self._scans, self._updated, self._seen = {}, [], set()
+        self._counts = Counter()
+        self._no_tangents = set()
+        if self.scope not in {"MODIFIED", "FORCE"}:
+            actions.forget_folders()
+        return self.start(context, materials, self.refresh_one)
+
+    def refresh_one(self, material):
+        if self.scope not in {"MODIFIED", "FORCE"}:
+            try:
+                rebuilt = refresh.update_material(
+                    material, self._scans, self._images, force=self.scope == "REBUILD")
+            except (RuntimeError, TypeError, OSError) as error:
+                self.report({"WARNING"}, f"{material.name}: {error}")
+                return
+            if rebuilt:
+                self._updated.append(material)
+            if tangents.per_vertex(material):
+                self._no_tangents.update(tangents.update_users(material))
+        for image in refresh.livemat_images([material]):
+            if image.session_uid in self._seen:
+                continue
+            self._seen.add(image.session_uid)
+            result = refresh.reload_image(image, force=self.scope == "FORCE")
+            watch.record(image, result)
+            self._counts[result] += 1
+            if result == "Reloaded":
+                thumbs.forget([bpy.path.abspath(image.filepath)])
+
+    def finish(self):
+        from .blend import live
+
+        if self.scope not in {"MODIFIED", "FORCE"}:
+            live.check(self._updated, force=self.scope == "REBUILD" and self._done == self._total)
         refresh.redraw_all()
-        for name in sorted(no_tangents):
+        self.timing(f", {len(self._scans)} folder scans, {dict(self._counts)}")
+        for name in sorted(self._no_tangents):
             self.report({"WARNING"}, f"{name} has no UV map, so per-vertex tangents can't be computed for it")
-        message = f"Reloaded {plural(reloaded, 'texture')}"
-        if updated:
-            message += f", updated {plural(updated, 'material')}"
-        if missing:
-            self.report({"WARNING"}, f"{message}. {plural(missing, 'file')} missing on disk")
-        else:
-            self.report({"INFO"}, message)
+        message = f"Reloaded {plural(self._counts['Reloaded'], 'texture')}, updated {len(self._updated)} materials"
+        for state in ("Edited", "Missing", "Failed"):
+            if self._counts[state]:
+                message += f", {self._counts[state]} {state.lower()}"
+        warning = any(self._counts[key] for key in ("Edited", "Missing", "Failed"))
+        self.report({"WARNING" if warning else "INFO"}, message)
         return {"FINISHED"}
 
 

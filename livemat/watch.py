@@ -12,25 +12,39 @@ import traceback
 import bpy
 from bpy.app.handlers import persistent
 
-from . import refresh, stamps
+from . import refresh, stamps, thumbs
 
 INTERVAL = 1.0  # seconds between checks
 
-_pending = {}  # image name -> new stamp waiting one more check
-_stale = []  # names of images whose file changed since they were loaded
+_pending = {}
+_states = {}
+_idle = 0
+
+
+def status(image):
+    if image.is_dirty:
+        return "Edited"
+    if image.packed_file:
+        return "Packed"
+    return _states.get(image.session_uid, "Checking")
+
+
+def record(image, result):
+    uid = image.session_uid
+    _states[uid] = "Current" if result == "Reloaded" else result
+    _pending.pop(uid, None)
 
 
 def stale_count():
-    return len(_stale)
+    return sum(state in {"Modified", "Failed"} for state in _states.values())
 
 
 def clear_stale():
-    """After a Refresh everything is current again; don't wait for the next check to say so."""
-    _stale.clear()
+    _states.clear()
     _pending.clear()
 
 
-def _busy():
+def busy():
     for job in ("RENDER", "RENDER_PREVIEW", "OBJECT_BAKE", "COMPOSITE"):
         try:
             if bpy.app.is_job_running(job):
@@ -44,55 +58,57 @@ def check(scene):
     """One polling pass. Returns the names of the images it reloaded."""
     if scene is None:
         return []
-    images = refresh.livemat_images()
-    for image in images:
-        stamps.baseline(image)
-    changed = [image for image in images if stamps.changed(image)]
+    states, pending = {}, {}
+    ready = []
+    auto = scene.livemat.auto_reload
+    for image in refresh.livemat_images():
+        uid = image.session_uid
+        state, stamp = stamps.inspect(image, baseline=True)
+        if state == "Modified" and auto:
+            pending[uid] = stamp
+            if _pending.get(uid) == stamp:
+                ready.append(image)
+        if state == "Modified" and _states.get(uid) == "Failed":
+            state = "Failed"
+        states[uid] = state
 
-    before = list(_stale)
-    _stale[:] = [image.name for image in changed]
-    if _stale != before:
+    # Wait for the whole export to settle before updating the viewport.
+    loaded = []
+    if ready and len(ready) == len(pending) and not busy():
+        for image in ready:
+            result = refresh.reload_image(image)
+            uid = image.session_uid
+            if result == "Reloaded":
+                loaded.append(image.name)
+                thumbs.forget([bpy.path.abspath(image.filepath)])
+                result = "Current"
+            states[uid] = result
+        pending.clear()
+    if states != _states or loaded:
+        _states.clear()
+        _states.update(states)
         refresh.redraw_all()
-
-    if not scene.livemat.auto_reload:
-        _pending.clear()
-        return []
-    if _busy():
-        return []  # reloading images under a running render or bake is unsafe
-
-    # Exporters write big files over several moments. Wait until a change
-    # looks the same on two checks in a row before reloading. This also
-    # catches files that changed while Auto Reload was off.
-    reload = []
-    for image in changed:
-        stamp = stamps.image_stamp(image)
-        if _pending.get(image.name) == stamp:
-            reload.append(image)
-            del _pending[image.name]
-        else:
-            _pending[image.name] = stamp
-
-    if reload:
-        refresh.reload_images(reload)
-        _stale[:] = [name for name in _stale if name not in {i.name for i in reload}]
-        refresh.redraw_all()
-    return [image.name for image in reload]
+    _pending.clear()
+    _pending.update(pending)
+    return loaded
 
 
 def _tick():
+    global _idle
     try:
-        check(bpy.context.scene)
-    except Exception:  # an exception would unregister the timer for good
+        scene = bpy.context.scene
+        check(scene)
+        _idle = 0 if _pending or (scene and scene.livemat.auto_reload) else min(4, _idle + 1)
+    except Exception:
         traceback.print_exc()
-    return INTERVAL
+    return INTERVAL + _idle
 
 
 @persistent
 def _forget(_dummy=None):
     # A newly opened file loads its images fresh from disk.
     stamps.forget_all()
-    _pending.clear()
-    _stale.clear()
+    clear_stale()
 
 
 def register():

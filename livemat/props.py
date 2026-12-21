@@ -143,6 +143,11 @@ class LiveMatScene(bpy.types.PropertyGroup):
         description="Clear each material's nodes before building, instead of keeping existing ones aside",
     )
 
+    diagnostics: BoolProperty(
+        name="Performance Diagnostics",
+        description="Print batch timings and image counts to the system console",
+    )
+
     auto_reload: BoolProperty(
         name="Auto Reload",
         default=False,

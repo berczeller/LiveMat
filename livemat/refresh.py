@@ -4,6 +4,7 @@
 """Bring LiveMat materials up to date with the files on disk."""
 
 import os
+from dataclasses import replace
 
 import bpy
 
@@ -44,30 +45,33 @@ def set_cleared(material, slots):
         del material[CLEARED]
 
 
-def update_material(material):
+def update_material(material, scans=None, images=None, *, force=False):
     """Pick up maps added to the material's folder, and replacements for files that are gone.
 
     Files the material already uses are never swapped for others, so a texture
-    picked by hand stays. Returns (rebuilt, slot ids whose file is missing).
+    picked by hand stays. Return whether the material was rebuilt.
     """
     preset = registry.get(material.get("livemat_preset", ""))
     if preset is None:
         return False, []
     current = builder.texture_set_from_material(material)
-    merged = builder.texture_set_from_material(material)
+    merged = replace(current, files=current.files.copy(), udim_slots=current.udim_slots.copy())
     folder = builder.material_folder(material)
 
     if folder and os.path.isdir(folder):
         recursive = material.get("livemat_recursive", True)
-        found = next(
-            (s for s in scanner.scan_folder(folder, preset, recursive=recursive).sets if s.key == current.key),
-            None,
-        )
+        if scans is None:
+            scans = {}
+        key = (os.path.normcase(folder), preset.id, bool(recursive))
+        if key not in scans:
+            result = scanner.scan_folder(folder, preset, recursive=recursive)
+            scans[key] = {item.key: item for item in result.sets}
+        found = scans[key].get(current.key)
         # Cleared slots stay empty; generated or packed images have no file but still fill their slot.
         skip = cleared_slots(material) | {
             slot_id
             for slot_id, node in builder.livemat_texture_nodes(material).items()
-            if node.image is not None and not node.image.filepath
+            if node.image and (not node.image.filepath or node.image.packed_file or node.image.is_dirty)
         }
         for slot_id, path in (found.files.items() if found else ()):
             if slot_id in skip:
@@ -90,24 +94,33 @@ def update_material(material):
     # material rebuilds the shared group first.
     unlinked = any(not n.outputs["Color"].is_linked for n in builder.livemat_texture_nodes(material).values())
     # Files changed, an add-on update brought new group inputs or panel state, or links went missing.
-    rebuilt = merged.files != current.files or outdated or unsynced or unlinked
+    rebuilt = force or merged.files != current.files or outdated or unsynced or unlinked
     if rebuilt:
-        builder.build_material(material, merged, preset, folder=folder)
-    missing = sorted(s for s, path in merged.files.items() if not os.path.isfile(path))
-    return rebuilt, missing
+        builder.build_material(material, merged, preset, folder=folder, images=images, preserve=True)
+    return rebuilt
 
 
-def reload_images(images):
-    count = 0
-    for image in images:
-        if image.source not in {"FILE", "TILED"}:
-            continue
+def reload_image(image, *, force=False):
+    """Return a status so skipped or failed reloads stay visible."""
+    state, stamp = stamps.inspect(image)
+    if force and state == "Edited" and not image.packed_file and image.filepath:
+        if image.source in {"FILE", "TILED"}:
+            stamp = stamps.image_stamp(image)
+            if stamp is None or (image.source == "TILED" and None in stamp):
+                return "Missing"
+            state = "Modified"
+    if state != "Modified" and not (force and state == "Current"):
+        return state
+    try:
         image.reload()
-        stamps.remember(image)
+        if not image.size[0] or stamps.image_stamp(image) != stamp:
+            return "Failed"
         if image.preview is not None:
             image.preview.reload()
-        count += 1
-    return count
+    except (RuntimeError, OSError, ValueError):
+        return "Failed"
+    stamps.remember(image, stamp)
+    return "Reloaded"
 
 
 def redraw_all():

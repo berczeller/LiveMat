@@ -36,7 +36,7 @@ class BuildReport:
     kept_aside: bool = False
 
 
-def build_material(material, texture_set, preset, *, rebuild=False, folder=None):
+def build_material(material, texture_set, preset, *, rebuild=False, folder=None, images=None, preserve=False):
     """Wire `texture_set` into `material` using `preset`.
 
     Existing nodes are handled in this order:
@@ -105,8 +105,10 @@ def build_material(material, texture_set, preset, *, rebuild=False, folder=None)
     for slot in preset.slots:
         tex = kept.pop(slot.id, None)
         path = texture_set.files.get(slot.id)
-        if path is not None:
-            image = load_image(path, slot, udim=slot.id in texture_set.udim_slots)
+        if preserve and tex and tex.image and (tex.image.is_dirty or tex.image.packed_file):
+            image = tex.image
+        elif path is not None:
+            image = load_image(path, slot, udim=slot.id in texture_set.udim_slots, images=images)
         elif tex is not None and tex.image is not None and not tex.image.filepath:
             image = tex.image  # generated or packed without a file: nothing on disk, keep it
         else:
@@ -311,7 +313,18 @@ def livemat_group_node(material):
 _TILE = re.compile(r"1\d{3}(?=\D*$)")
 
 
-def load_image(path, slot, *, udim=False):
+class ImageIndex:
+    """One batch's local images by path. Keep variants with different color settings."""
+    def __init__(self):
+        self.paths = {}
+        self.loaded = self.reused = 0
+        for image in bpy.data.images:
+            if image.library is None and image.filepath:
+                key = _normalized(bpy.path.abspath(image.filepath))
+                self.paths.setdefault(key, []).append(image)
+
+
+def load_image(path, slot, *, udim=False, images=None):
     """Load an image with the color settings the slot needs.
 
     An image already loaded from the same file is reused only when its settings
@@ -324,7 +337,8 @@ def load_image(path, slot, *, udim=False):
     # nothing reads the alpha, like a Rust _bc whose alpha is a tint mask.
     alpha_mode = "STRAIGHT" if slot.semantic("A") == "alpha" else "CHANNEL_PACKED"
     wanted = _normalized(path)
-    for image in bpy.data.images:
+    candidates = images.paths.get(wanted, ()) if images is not None else bpy.data.images
+    for image in candidates:
         if (
             image.library is None
             and image.filepath
@@ -333,6 +347,8 @@ def load_image(path, slot, *, udim=False):
             and image.alpha_mode == alpha_mode
             and _colorspace_matches(image, slot.colorspace)
         ):
+            if images is not None:
+                images.reused += 1
             return image
 
     image = bpy.data.images.load(path, check_existing=False)
@@ -341,6 +357,9 @@ def load_image(path, slot, *, udim=False):
     _set_colorspace(image, slot.colorspace)
     # Channel packed keeps Blender from mixing a data alpha (gloss, smoothness) into RGB.
     image.alpha_mode = alpha_mode
+    if images is not None:
+        images.paths.setdefault(wanted, []).append(image)
+        images.loaded += 1
     stamps.remember(image)
     return image
 
