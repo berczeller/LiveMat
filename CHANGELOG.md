@@ -4,6 +4,21 @@ All notable changes to this project are documented here. The format follows Keep
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-21
+
+### Added
+- Edit imported vertex colors without creating a material. Pick any byte or float color attribute on points or face corners.
+- Each color attribute has its own RGBA layers. Restore the original colors even after flattening a stack.
+- Bind a Blend material to the selected color attribute independently of the editing selection.
+
+### Changed
+- Vertex Colors replaces Vertex Blend. The editor follows the active color attribute and keeps the existing export order until you explicitly reorder colors.
+- Check FBX Export compares the selected attribute with the first color set in a temporary FBX at 8-bit precision.
+
+### Fixed
+- Previewing a reimported LiveMat Blend mask without layer history preserves its colors.
+- Temporary painting, preview and bake attributes leave identically named artist data intact.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added
